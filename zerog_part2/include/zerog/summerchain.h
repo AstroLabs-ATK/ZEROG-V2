@@ -283,6 +283,8 @@ class Chain {
   }
   // Exact gain applied before the limiter (the renderer's pass-2 loudness gain). immediate skips the 20 ms ramp.
   void setGainDb(double db, bool immediate = false) { gainTarget_ = std::pow(10.0, db / 20.0); if (immediate) gain_ = gainTarget_; }
+  // Live (non-offline) chains design EQ changes off the audio thread. Where std::thread is unavailable (Vita, ZEROG_NO_STD_THREAD) call this every ~3 ms from one helper thread.
+  void pumpEq() { aeq_.workOnce(); }
   int latency() const { return lat_; }
   void reset() {
     for (int i = 0; i < kMaxStems; ++i) { clip_[i].prepare(sr_); clip_[i].set(st_[i].flavour, st_[i].depth, st_[i].clipGainDb); for (int p = 0; p < 2; ++p) { mb_[i][p].reset(); } }
