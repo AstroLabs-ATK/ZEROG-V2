@@ -9,6 +9,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -38,6 +47,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -75,6 +93,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -110,6 +137,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -141,6 +177,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -166,6 +211,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -189,6 +243,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -212,6 +275,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -235,6 +307,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -259,6 +340,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -283,6 +373,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -307,6 +406,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -333,6 +441,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -363,6 +480,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -388,6 +514,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -413,6 +548,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -438,6 +582,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -462,6 +615,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Merge uploaded zerog_part folders into the repo root (does nothing if there are none)
         run: |
           for d in zerog_part*; do
@@ -487,6 +649,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Locate the zerog folder (works whether it is the repo root or a subfolder)
         run: echo "ZR=$(cd "$(dirname "$(find . -path '*/vita/setup/CMakeLists.txt' | awk '{print length($0), $0}' | sort -n | head -n1 | cut -d' ' -f2-)")/../.." && pwd)" >> $GITHUB_ENV
       - name: Build ZERO-G Setup (installs plugins and edits config.txt)
@@ -502,6 +673,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Locate the zerog folder (works whether it is the repo root or a subfolder)
         run: echo "ZR=$(cd "$(dirname "$(find . -path '*/vita/setup/CMakeLists.txt' | awk '{print length($0), $0}' | sort -n | head -n1 | cut -d' ' -f2-)")/../.." && pwd)" >> $GITHUB_ENV
       - name: PC link and smoke test of the combined suite (B5 + M1 + report)
@@ -522,6 +702,15 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Merge zerog_part* folders into one tree (GitHub web upload limits files per commit)
+        run: |
+          set -e
+          parts=$(find . -maxdepth 2 -type d -name 'zerog_part*' -not -path './.git/*' | sort)
+          if [ -n "$parts" ]; then
+            mkdir -p zerog_merged
+            for d in $parts; do cp -a "$d"/. zerog_merged/; rm -rf "$d"; done
+            echo "merged: $(find zerog_merged -type f | wc -l) files"
+          fi
       - name: Locate the zerog folder (works whether it is the repo root or a subfolder)
         run: echo "ZR=$(cd "$(dirname "$(find . -path '*/vita/setup/CMakeLists.txt' | awk '{print length($0), $0}' | sort -n | head -n1 | cut -d' ' -f2-)")/../.." && pwd)" >> $GITHUB_ENV
       - name: Build upstream USB modules
