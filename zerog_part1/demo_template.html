@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZERO-G SPACE: universe launcher (mini demo)</title>
+<style>
+  :root { --ground:#080410; --ink:#e9e4f2; --dim:#9a90b0; --mag:#c81478; }
+  html,body { margin:0; background:#050209; color:var(--ink); font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .wrap { max-width:1100px; margin:0 auto; padding:14px 12px 28px; }
+  canvas { display:block; width:100%; aspect-ratio:960/544; background:var(--ground); border-radius:6px; outline:none; touch-action:none; cursor:grab; }
+  canvas:focus-visible { box-shadow:0 0 0 2px var(--mag); }
+  h1 { font-size:15px; font-weight:600; letter-spacing:.02em; margin:0 0 8px; }
+  h1 span { color:var(--mag); }
+  .keys { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:4px 18px; margin:12px 2px 0; color:var(--dim); font-size:13px; }
+  .keys b { color:var(--ink); font-weight:600; }
+  .note { margin:12px 2px 0; color:var(--dim); font-size:12.5px; max-width:80ch; }
+  @media (prefers-reduced-motion: reduce) { canvas { cursor:default; } }
+</style></head>
+<body><div class="wrap">
+<h1><span>ZERO-G</span> SPACE &mdash; universe launcher, mini demo</h1>
+<canvas id="c" width="960" height="544" tabindex="0" aria-label="3D universe of app planets. Arrow keys or WASD fly, R and F move forward and back."></canvas>
+<div class="keys">
+  <div><b>Arrows / WASD</b> &nbsp;fly left, right, up, down</div>
+  <div><b>R</b> forward &nbsp; <b>F</b> back (hold)</div>
+  <div><b>Q</b> shrink &nbsp; <b>E</b> grow (otherwise automatic)</div>
+  <div><b>Enter</b> launch the planet in the reticle</div>
+  <div><b>Tab</b> warp strip &nbsp; <b>&larr; &rarr;</b> choose &nbsp; <b>Enter</b> fly</div>
+  <div><b>H</b> home &nbsp; <b>Esc</b> close strip</div>
+  <div><b>Mouse</b> drag to pan, wheel to change size</div>
+  <div><b>Gamepad</b> stick, RB/LB = z, X/Y size, A launch, Back warp, Start home</div>
+</div>
+<p class="note">The flight, scale, layout and warp maths here are a JavaScript port of the C++ that runs on the Vita; a parity check compares them to 1e-7. The apps and artwork are made up. The real launcher reads your installed apps and their own images. Nothing here has run on a Vita.</p>
+</div>
+<script>
+/*CORE*/
+</script>
+<script>
+(() => {
+  'use strict';
+  const W = 960, H = 544, MAG = '#c81478';
+  const cv = document.getElementById('c'), g = cv.getContext('2d');
+  const A1 = ['Void','Neon','Crystal','Iron','Lunar','Solar','Pixel','Rogue','Echo','Cobalt','Amber','Silent','Hollow','Rapid','Frozen','Golden','Wild','Ghost','Turbo','Velvet'];
+  const A2 = ['Runner','Tactics','Legends','Racer','Quest','Arena','Garden','Drift','Siege','Odyssey','Hunter','Sprint','Kingdom','Pilot','Harbor','Circuit','Chronicle','Fighter','Tides','Engine'];
+  const apps = []; const names = new Set();
+  for (let i = 0; apps.length < 132; i++) {
+    const s = ZU.hash32(ZU.hashStr('demo' + i)); const t = A1[s % A1.length] + ' ' + A2[(s >>> 8) % A2.length];
+    if (names.has(t)) continue; names.add(t);
+    apps.push({ title: t, seed: ZU.hashStr(t), letter: ZU.letterOf(t[0]), recent: false });
+  }
+  apps.sort((a, b) => a.title.localeCompare(b.title)); for (let i = 0; i < 9; i++) apps[(i * 14) % apps.length].recent = true;
+  const uni = new ZU.Universe(); uni.build(apps); const flight = new ZU.Flight(uni);
+
+  // ---- procedural art at three levels, cached like the real app does ----
+  const hue = (seed, k) => (ZU.hash32(seed + k) % 360);
+  function makeArt(app, w, h) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+    const h1 = hue(app.seed, 1), h2 = (h1 + 40 + ZU.hash32(app.seed + 2) % 90) % 360;
+    const gr = x.createLinearGradient(0, 0, w, h); gr.addColorStop(0, `hsl(${h1} 70% 34%)`); gr.addColorStop(1, `hsl(${h2} 75% 16%)`); x.fillStyle = gr; x.fillRect(0, 0, w, h);
+    const n = 3 + ZU.hash32(app.seed + 3) % 4;
+    for (let i = 0; i < n; i++) { const q = ZU.hash32(app.seed * 7 + i); x.fillStyle = `hsla(${(h1 + i * 50) % 360} 80% ${45 + (q % 25)}% / .55)`; const cx = (q % 1000) / 1000 * w, cy = ((q >>> 10) % 1000) / 1000 * h, r = (0.12 + ((q >>> 20) % 100) / 100 * 0.3) * Math.min(w, h);
+      x.beginPath(); if (i % 2) { x.arc(cx, cy, r, 0, 6.283); } else { x.moveTo(cx, cy - r); x.lineTo(cx + r, cy + r * 0.8); x.lineTo(cx - r, cy + r * 0.8); x.closePath(); } x.fill(); }
+    x.fillStyle = 'rgba(255,255,255,.92)'; x.font = `600 ${Math.round(Math.min(w, h) * 0.17)}px ui-sans-serif,system-ui,sans-serif`; x.textBaseline = 'bottom'; x.fillText(app.title, w * 0.06, h * 0.94, w * 0.88);
+    return c;
+  }
+  const iconCache = new Map(), largeCache = new Map(); let stat = { large: 0 };
+  function lru(map, key, max, make) { let v = map.get(key); if (v) { map.delete(key); map.set(key, v); return v; } v = make(); map.set(key, v); while (map.size > max) map.delete(map.keys().next().value); return v; }
+  const iconOf = (i) => lru(iconCache, i, 24, () => makeArt(apps[i], 128, 128));
+  const largeOf = (i) => lru(largeCache, i, 4, () => makeArt(apps[i], 420, 250));   // stands in for an 840x500 LiveArea image
+
+  // ---- input ----
+  const keys = new Set(); let strip = false, stripSel = 0, dive = 0, diveIdx = -1, toast = '', toastT = 0, drag = null, wheel = 0, edge = { home: false, launch: false, tab: false, left: false, right: false, esc: false };
+  addEventListener('keydown', (e) => { if (document.activeElement !== cv) return;
+    const k = e.key.toLowerCase(); if (['arrowup','arrowdown','arrowleft','arrowright',' ','tab'].includes(k)) e.preventDefault();
+    if (!keys.has(k)) { if (k === 'h') edge.home = true; if (k === 'enter' || k === ' ') edge.launch = true; if (k === 'tab' || k === 'g') edge.tab = true; if (k === 'arrowleft') edge.left = true; if (k === 'arrowright') edge.right = true; if (k === 'escape') edge.esc = true; }
+    keys.add(k); });
+  addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+  cv.addEventListener('blur', () => keys.clear());
+  const pts = new Map(); let pinch0 = 0, pinchAcc = 0;
+  cv.addEventListener('pointerdown', (e) => { cv.focus(); cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); } });
+  cv.addEventListener('pointermove', (e) => { const p = pts.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 1) { drag = drag || { x: 0, y: 0 }; drag.x += dx / cv.clientWidth; drag.y += dy / cv.clientHeight; }
+    else if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch0 > 1 && d > 1) pinchAcc += -Math.log(d / pinch0); pinch0 = d; } });
+  const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); wheel += Math.max(-1, Math.min(1, e.deltaY / 100)) * 0.25; }, { passive: false });
+  let padPrev = [];
+  function readPad() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : []; const p = [...pads].find((x) => x && x.connected); if (!p) { padPrev = []; return null; }
+    const dz = (v) => (Math.abs(v) < 0.2 ? 0 : (v > 0 ? (v - 0.2) / 0.8 : (v + 0.2) / 0.8)); const b = (i) => !!(p.buttons[i] && p.buttons[i].pressed); const pr = (i) => b(i) && !padPrev[i];
+    const r = { sx: dz(p.axes[0] || 0), sy: -dz(p.axes[1] || 0), z: (b(5) ? 1 : 0) - (b(4) ? 1 : 0), shrink: (b(2) ? 1 : 0) - (b(3) ? 1 : 0), launch: pr(0), esc: pr(1), tab: pr(8), home: pr(9), left: pr(14), right: pr(15) };
+    padPrev = p.buttons.map((x, i) => b(i)); return r;
+  }
+
+  // ---- loop ----
+  let last = performance.now(), frame = 0;
+  function loop(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now; frame++;
+    const gp = readPad(); const inp = {};
+    if (edge.tab || (gp && gp.tab)) { if (strip) strip = false; else if (uni.targets.length) strip = true; }
+    if (strip) {
+      if (edge.right || (gp && gp.right)) stripSel = Math.min(stripSel + 1, uni.targets.length - 1);
+      if (edge.left || (gp && gp.left)) stripSel = Math.max(stripSel - 1, 0);
+      if (edge.esc || (gp && gp.esc)) strip = false;
+      if (edge.launch || (gp && gp.launch)) { flight.warpTo(uni.targets[stripSel].planet); strip = false; edge.launch = false; if (gp) gp.launch = false; }
+    } else if (dive <= 0) {
+      const k = (n) => keys.has(n);
+      inp.sx = (k('d') || k('arrowright') ? 1 : 0) - (k('a') || k('arrowleft') ? 1 : 0); inp.sy = (k('w') || k('arrowup') ? 1 : 0) - (k('s') || k('arrowdown') ? 1 : 0);
+      inp.z = (k('r') ? 1 : 0) - (k('f') ? 1 : 0); inp.shrink = (k('q') ? 1 : 0) - (k('e') ? 1 : 0);
+      if (gp) { if (Math.abs(gp.sx) > Math.abs(inp.sx)) inp.sx = gp.sx; if (Math.abs(gp.sy) > Math.abs(inp.sy)) inp.sy = gp.sy; if (gp.z) inp.z = gp.z; if (gp.shrink) inp.shrink = gp.shrink; }
+      if (drag) { inp.dragX = drag.x; inp.dragY = drag.y; drag = null; } if (pinchAcc) { inp.pinch = pinchAcc; pinchAcc = 0; } if (wheel) { inp.pinch = (inp.pinch || 0) + wheel; wheel = 0; }
+      if (edge.home || (gp && gp.home)) inp.home = true;
+    } else { inp.z = 1; dive += dt; }
+    flight.step(dt, inp);
+    const { items, stars } = flight.project(W, H);
+    if (!strip && dive <= 0 && (edge.launch || (gp && gp.launch))) { for (const d of items) if (d.focused && d.reachable) { dive = 0.001; diveIdx = d.index; } }
+    if (dive > 0.6) { toast = `Would launch: ${apps[diveIdx].title}`; toastT = 2.4; dive = 0; flight.step(0, { z: -1 }); }
+    edge = { home: false, launch: false, tab: false, left: false, right: false, esc: false }; if (toastT > 0) toastT -= dt;
+    draw(items, stars); requestAnimationFrame(loop);
+  }
+
+  function hsl(seed, a, l = 62) { return `hsla(${hue(seed, 1)} 75% ${l}% / ${a})`; }
+  function draw(items, stars) {
+    g.fillStyle = '#080410'; g.fillRect(0, 0, W, H);
+    for (const s of stars) { const c = Math.round(50 + 190 * s.bright); g.strokeStyle = g.fillStyle = `rgb(${c},${c},${Math.min(255, c + 12)})`;
+      if (s.len > 1.5) { g.lineWidth = 1; g.beginPath(); g.moveTo(s.sx, s.sy); g.lineTo(s.sx - (s.sx - 480) * s.len * 0.04, s.sy - (s.sy - 272) * s.len * 0.04); g.stroke(); } else g.fillRect(s.sx, s.sy, s.bright > 0.7 ? 2 : 1, s.bright > 0.7 ? 2 : 1); }
+    let focusInfo = null;
+    for (const d of items) {
+      const a = apps[d.index], r = d.sr, al = d.alpha;
+      if (r < 1.6) { g.fillStyle = hsl(a.seed, al); g.fillRect(d.sx - 1, d.sy - 1, 2, 2); continue; }
+      if (r < 6) { g.fillStyle = hsl(a.seed, al * 0.8); g.beginPath(); g.arc(d.sx, d.sy, r, 0, 6.283); g.fill(); continue; }
+      g.globalAlpha = al;
+      if (d.focused) { g.fillStyle = 'rgba(200,20,120,.55)'; g.beginPath(); g.arc(d.sx, d.sy, r * 1.10, 0, 6.283); g.fill(); } else { g.fillStyle = hsl(a.seed, 0.12); g.beginPath(); g.arc(d.sx, d.sy, r * 1.16, 0, 6.283); g.fill(); }
+      g.fillStyle = hsl(a.seed, 0.65); g.beginPath(); g.arc(d.sx, d.sy, r, 0, 6.283); g.fill();
+      g.fillStyle = '#140810'; g.beginPath(); g.arc(d.sx, d.sy, r * 0.955, 0, 6.283); g.fill();
+      let tex = null, level = 'far';
+      if (r >= 160) { tex = largeOf(d.index); level = 'large'; } else if (r >= 40) { tex = iconOf(d.index); level = 'icon'; }
+      if (tex) { const s = (r * 2 * 0.92) / Math.hypot(tex.width, tex.height); g.drawImage(tex, d.sx - tex.width * s / 2, d.sy - tex.height * s / 2, tex.width * s, tex.height * s); }
+      else if (r > 16) { g.fillStyle = hsl(a.seed, 0.9, 55); g.font = `600 ${Math.max(8, r * 0.9)}px ui-sans-serif,system-ui,sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(a.title[0], d.sx, d.sy); g.textAlign = 'start'; }
+      g.fillStyle = 'rgba(255,255,255,.33)'; g.beginPath(); g.arc(d.sx - r * 0.42, d.sy - r * 0.46, r * 0.10, 0, 6.283); g.fill();
+      g.globalAlpha = 1;
+      if (d.focused) focusInfo = { d, a, level };
+    }
+    g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 1.5; g.beginPath(); g.arc(480, 272, 14, 0, 6.283); g.stroke();
+    if (!items.length && !strip && dive <= 0) { g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,.85)'; g.font = '600 16px ui-sans-serif,system-ui,sans-serif'; g.fillText('Nothing ahead', 480, 320); g.font = '13px ui-sans-serif,system-ui,sans-serif'; g.fillStyle = 'rgba(255,255,255,.6)'; g.fillText('Press H to fly home, or Tab to warp to a letter', 480, 342); g.textAlign = 'start'; }
+    g.font = '14px ui-sans-serif,system-ui,sans-serif'; g.textBaseline = 'alphabetic';
+    if (focusInfo && dive <= 0 && focusInfo.d.sr > 14) { const { d, a, level } = focusInfo; g.fillStyle = '#fff'; g.font = '600 17px ui-sans-serif,system-ui,sans-serif'; g.textAlign = 'center';
+      g.fillText(a.title, d.sx, Math.min(d.sy + d.sr * 1.2 + 24, 505)); g.font = '12px ui-sans-serif,system-ui,sans-serif'; g.fillStyle = 'rgba(255,255,255,.6)';
+      g.fillText(d.reachable ? `Enter to launch  ·  art: ${level}` : `fly closer to launch  ·  art: ${level}`, d.sx, Math.min(d.sy + d.sr * 1.2 + 42, 522)); g.textAlign = 'start'; }
+    const h = flight.hud; g.textAlign = 'right'; g.font = '600 14px ui-sans-serif,system-ui,sans-serif'; g.fillStyle = MAG; g.fillText(`size 1e${h.scaleLog10 >= 0 ? '+' : ''}${h.scaleLog10.toFixed(1)}`, 940, 28);
+    if (h.focus >= 0) { g.fillStyle = 'rgba(255,255,255,.6)'; g.font = '13px ui-sans-serif,system-ui,sans-serif'; g.fillText(`${h.distance.toFixed(1)} away`, 940, 48); } g.textAlign = 'start';
+    if (!strip) { g.fillStyle = 'rgba(255,255,255,.55)'; g.font = '12px ui-sans-serif,system-ui,sans-serif'; g.fillText('R / F forward, back    Q / E size    Tab warp    H home    Enter launch', 16, 532); }
+    if (strip) { g.fillStyle = 'rgba(20,8,16,.82)'; g.fillRect(0, 440, W, 104);
+      uni.targets.forEach((t, i) => { const x = 40 + 38 * i, sel = i === stripSel; if (sel) { g.fillStyle = MAG; g.fillRect(x - 6, 462, 30, 34); } g.fillStyle = sel ? '#fff' : 'rgba(255,255,255,.8)'; g.font = '600 19px ui-sans-serif,system-ui,sans-serif'; g.fillText(t.label, x, 488); });
+      g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '13px ui-sans-serif,system-ui,sans-serif'; g.fillText((uni.targets[stripSel].label === '*' ? '* = Recent    ' : '') + 'left / right choose    Enter fly    Esc close', 40, 520); }
+    if (dive > 0) { g.fillStyle = `rgba(255,255,255,${Math.min(1, dive / 0.6)})`; g.fillRect(0, 0, W, H); }
+    if (toastT > 0) { g.fillStyle = 'rgba(20,8,16,.9)'; g.fillRect(300, 230, 360, 44); g.fillStyle = '#fff'; g.font = '600 16px ui-sans-serif,system-ui,sans-serif'; g.textAlign = 'center'; g.fillText(toast, 480, 258); g.textAlign = 'start'; }
+  }
+  requestAnimationFrame(loop);
+  window.__zerog = { flight, uni, apps };
+})();
+</script></body></html>

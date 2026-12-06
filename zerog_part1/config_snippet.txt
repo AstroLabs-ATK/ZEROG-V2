@@ -1,0 +1,18 @@
+# ZERO-G lines for taiHEN config.txt  (only needed if you do NOT use the ZERO-G Setup app)
+# Put each line UNDER the matching header that is already in your file. Do not create a second copy of a header.
+# Do not delete the HENkaku / Enso lines that are already there.
+
+*KERNEL
+ur0:tai/zgfx_kernel.skprx
+# only if you built the USB bridge:
+ur0:tai/psvita_usb_audio_midi.skprx
+
+*ALL
+ur0:tai/zgfx_audio.suprx
+ur0:tai/zghud.suprx
+
+*main
+ur0:tai/zgfx_boot.suprx
+
+# NEVER list psvita_usb_audio_midi_client.suprx: zgfx_audio loads it itself.
+# NEVER put a .suprx under *KERNEL or a .skprx under *ALL / *main: taiHEN silently ignores it.

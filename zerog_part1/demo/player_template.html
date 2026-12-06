@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZERO-G PLAYER - browser demo</title>
+<style>
+  :root { --g:#17181C; --p:#22242A; --t:#C9CBD1; --d:#7C808A; --r:#B03A74; --c:#D2A53C; --a:#45B5AD; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--g); color:var(--t); font:14px/1.4 "Trebuchet MS",Verdana,sans-serif; }
+  .wrap { max-width:1000px; margin:0 auto; padding:12px; }
+  canvas { width:100%; height:auto; aspect-ratio:960/544; display:block; background:var(--g); border:1px solid var(--p); border-radius:6px; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
+  button, label.btn { background:var(--p); color:var(--t); border:1px solid #33363e; border-radius:6px; padding:7px 12px; cursor:pointer; font:inherit; }
+  button:hover, label.btn:hover { border-color:var(--r); } button:focus-visible, label.btn:focus-within { outline:2px solid var(--a); outline-offset:2px; }
+  input[type=file] { position:absolute; opacity:0; width:1px; height:1px; }
+  .note { color:var(--d); font-size:12.5px; margin:6px 0 0; }
+  #drop { border:1px dashed #3a3d46; border-radius:6px; padding:10px 14px; color:var(--d); }
+  #drop.over { border-color:var(--r); color:var(--t); }
+  #err { color:#d0707f; min-height:1.3em; }
+</style></head><body><div class="wrap">
+<canvas id="cv" width="960" height="544" tabindex="0" aria-label="ZERO-G PLAYER screen"></canvas>
+<div class="bar">
+  <label class="btn">Open WAV files<input id="file" type="file" accept=".wav,audio/wav,audio/x-wav" multiple></label>
+  <button id="demo">Play demo beat</button><button id="pp">Pause</button><button id="prev">Prev</button><button id="next">Next</button><button id="scene">Scene</button><button id="ov">Sound check</button>
+</div>
+<div id="drop">Drop .wav files here. They stay in your browser; nothing is uploaded.</div>
+<div id="err" role="status"></div>
+<p class="note">Keys: Space pause, T scene, S sound check, left/right seek 10 s, N / P next / previous, Up/Down + Enter to pick in the list. The two dots next to the time show what the file's header says: left = sample rate (gold 44.1/48 kHz, white 88.2 kHz and up, grey other), right = bit depth (gold 16, cyan 24, white 32). This page plays through your browser, which resamples to its own rate; on the Vita the player converts everything to 48 kHz 16-bit.</p>
+</div>
+<script>/*CORE*/</script>
+<script>
+(function () {
+  'use strict';
+  var cv = document.getElementById('cv'), g = cv.getContext('2d'), P = ZP.pal, err = document.getElementById('err');
+  var AC = window.AudioContext || window.webkitAudioContext, ac = null, tracks = [], cur = -1, sel = 0, src = null, startAt = 0, offset = 0, paused = false, ended = false;
+  var an = null, sw = new ZP.Synthwave(), tu = new ZP.Tunnel(), cn = new ZP.Console(), leds = new ZP.LedFade(), scene = 2, overlay = false, lastPos = 0, last = performance.now();
+  function say(m) { err.textContent = m || ''; }
+  function fmt(s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
+  function tag(h) { if (!h || !h.ok) return 'unsupported'; var r = h.sampleRate % 1000 === 0 ? h.sampleRate / 1000 : (h.sampleRate / 1000).toFixed(1); return r + 'k/' + h.bits + (h.isFloat ? 'f' : ''); }
+  function ensure() { if (!ac) ac = new AC(); if (ac.state === 'suspended') ac.resume(); return ac; }
+  function demoBuffer() {
+    var c = ensure(), sr = c.sampleRate, len = Math.floor(sr * 16), b = c.createBuffer(2, len, sr), L = b.getChannelData(0), R = b.getChannelData(1), bpm = 92, beat = 60 / bpm, seed = 7;
+    function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 * 2 - 1; }
+    var notes = [55, 55, 65.41, 49, 55, 73.42, 65.41, 49];
+    for (var i = 0; i < len; i++) {
+      var t = i / sr, bt = t / beat, ph = bt % 1, bar = Math.floor(bt / 4), step = Math.floor(bt * 2) % 8;
+      var kick = Math.sin(2 * Math.PI * (45 * ph * beat + 90 * (1 - Math.exp(-ph * beat * 25)) / 25 * 0 + 48 * ph * beat)) * Math.exp(-ph * 7) * 0.8;
+      var hat = (Math.floor(bt * 2) % 2 === 1) ? rnd() * Math.exp(-((bt * 2) % 1) * 18) * 0.16 : 0;
+      var f = notes[(bar * 2 + Math.floor(bt / 2)) % 8], sub = Math.sin(2 * Math.PI * f * t) * 0.32 * (0.6 + 0.4 * Math.exp(-((bt / 2) % 1) * 3));
+      var af = 220 * Math.pow(2, [0, 3, 7, 10, 12, 10, 7, 3][step] / 12), arp = (((af * t) % 1) * 2 - 1) * 0.07 * Math.exp(-((bt * 2) % 1) * 4), arp2 = (((af * 1.004 * t) % 1) * 2 - 1) * 0.07 * Math.exp(-((bt * 2) % 1) * 4);
+      L[i] = kick + hat + sub + arp; R[i] = kick + hat * 0.8 + sub + arp2;
+    }
+    return b;
+  }
+  function addTrack(name, buf, hdr) { tracks.push({ name: name, buf: buf, hdr: hdr, secs: buf.duration }); return tracks.length - 1; }
+  function play(i, off) {
+    if (i < 0 || i >= tracks.length) return; var c = ensure(); stop(); cur = i; sel = i; var t = tracks[i];
+    an = new ZP.Analyzer(t.buf.sampleRate); lastPos = 0; offset = Math.max(0, Math.min(off || 0, t.secs - 0.05)); paused = false; ended = false;
+    var s = c.createBufferSource(); s.buffer = t.buf; s.connect(c.destination); s.start(0, offset); startAt = c.currentTime - offset; src = s; lastPos = Math.floor(offset * t.buf.sampleRate);
+    s.onended = function () { if (src === s && !paused) { ended = true; if (cur + 1 < tracks.length) play(cur + 1, 0); } };
+    var h = t.hdr; if (h && h.ok) { var l = ZP.ledColors(h.sampleRate, h.bits, h.isFloat); leds.set(l.rate, l.depth); } else leds.set(0, 0);
+  }
+  function stop() { if (src) { var s = src; src = null; s.onended = null; try { s.stop(); } catch (e) {} } }
+  function pos() { if (cur < 0) return 0; if (paused || !src) return offset; return Math.min(tracks[cur].secs, ac.currentTime - startAt); }
+  function pause() { if (cur < 0) return; if (paused) { play(cur, offset); } else { offset = pos(); stop(); paused = true; } document.getElementById('pp').textContent = paused ? 'Play' : 'Pause'; }
+  function seek(d) { if (cur >= 0) play(cur, pos() + d); }
+  async function load(files) {
+    var c = ensure(); say('');
+    for (var k = 0; k < files.length; k++) {
+      var f = files[k]; if (!/\.wav$/i.test(f.name)) { say(f.name + ': not a .wav file'); continue; }
+      try { var ab = await f.arrayBuffer(); var hdr = ZP.parseWav(new Uint8Array(ab.slice(0, 65536))); var buf = await c.decodeAudioData(ab.slice(0)); var first = tracks.length; addTrack(f.name.replace(/\.wav$/i, ''), buf, hdr); if (cur < 0 && k === 0) play(first, 0); }
+      catch (e) { say(f.name + ': this browser could not decode it (' + (e && e.message || 'error') + ')'); }
+    }
+  }
+  document.getElementById('file').addEventListener('change', function (e) { load(e.target.files); e.target.value = ''; });
+  var drop = document.getElementById('drop');
+  ['dragenter', 'dragover'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+  document.addEventListener('drop', function (e) { if (e.dataTransfer && e.dataTransfer.files.length) load(e.dataTransfer.files); });
+  document.getElementById('demo').onclick = function () { var i = addTrack('Demo beat (synthesized)', demoBuffer(), { ok: true, sampleRate: 48000, bits: 16, isFloat: false }); play(i, 0); };
+  document.getElementById('pp').onclick = pause; document.getElementById('next').onclick = function () { if (cur + 1 < tracks.length) play(cur + 1, 0); };
+  document.getElementById('prev').onclick = function () { if (cur >= 0) { if (pos() > 3 || cur === 0) play(cur, 0); else play(cur - 1, 0); } };
+  document.getElementById('scene').onclick = function () { scene = (scene + 1) % 3; }; document.getElementById('ov').onclick = function () { overlay = !overlay; };
+  document.addEventListener('keydown', function (e) {
+    if (e.target && e.target.tagName === 'INPUT') return; var k = e.key;
+    if (k === ' ') { pause(); e.preventDefault(); } else if (k === 't' || k === 'T') scene = (scene + 1) % 3; else if (k === 's' || k === 'S') overlay = !overlay;
+    else if (k === 'ArrowRight') seek(10); else if (k === 'ArrowLeft') seek(-10); else if (k === 'n' || k === 'N') document.getElementById('next').click(); else if (k === 'p' || k === 'P') document.getElementById('prev').click();
+    else if (k === 'ArrowDown') { sel = Math.min(tracks.length - 1, sel + 1); e.preventDefault(); } else if (k === 'ArrowUp') { sel = Math.max(0, sel - 1); e.preventDefault(); } else if (k === 'Enter') play(sel, 0);
+  });
+  cv.addEventListener('click', function (e) { var r = cv.getBoundingClientRect(), y = (e.clientY - r.top) * 544 / r.height; if (cur < 0 || y > 150) { var i = Math.floor((y - 150) / 28); if (i >= 0 && i < tracks.length && cur < 0) play(i, 0); } });
+  function draw(list) {
+    list.p.forEach(function (p) {
+      g.fillStyle = g.strokeStyle = ZP.css(p.c);
+      if (p.k === ZP.Rect) g.fillRect(p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0);
+      else if (p.k === ZP.Line) { g.lineWidth = 1; g.beginPath(); g.moveTo(p.x0, p.y0); g.lineTo(p.x1, p.y1); g.stroke(); }
+      else if (p.k === ZP.Disc) { g.beginPath(); g.arc(p.x0, p.y0, Math.max(0, p.x1), 0, 6.2832); g.fill(); }
+      else { g.lineWidth = Math.max(1, p.y1); g.beginPath(); g.arc(p.x0, p.y0, Math.max(0, p.x1), 0, 6.2832); g.stroke(); }
+    });
+  }
+  function text(s, x, y, col, px, al) { g.font = '600 ' + px + 'px "Trebuchet MS",Verdana,sans-serif'; g.fillStyle = ZP.css(col); g.textAlign = al || 'left'; g.fillText(s, x, y); }
+  function frame(now) {
+    var dt = Math.min(0.1, (now - last) / 1000); last = now; g.clearRect(0, 0, 960, 544);
+    if (cur >= 0 && an) {
+      var t = tracks[cur], sr = t.buf.sampleRate, p = pos(), want = Math.floor(p * sr), n = Math.max(0, Math.min(4096, want - lastPos)); if (want < lastPos || n === 4096 && want - lastPos > 8192) lastPos = want - n;
+      if (!paused && n > 0) { var Lc = t.buf.getChannelData(0), Rc = t.buf.numberOfChannels > 1 ? t.buf.getChannelData(1) : null; an.push(Lc, Rc, lastPos, n); lastPos += n; } else if (paused) an.push(new Float32Array(Math.floor(dt * sr)), null, 0, Math.floor(dt * sr));
+      an.update(dt); leds.update(dt); var l = new ZP.List(); [sw, tu, cn][scene].frame(an, dt, l); draw(l);
+      text(t.name, 28, 44, P.text, 24); var tm = fmt(p) + ' / ' + fmt(t.secs); text(tm, 28, 510, P.text, 18); var ll = new ZP.List(); g.font = '600 18px sans-serif'; leds.draw(ll, 28 + g.measureText(tm).width + 30, 503); draw(ll);
+      g.fillStyle = ZP.css(P.panel); g.fillRect(28, 520, 904, 4); g.fillStyle = ZP.css(scene === 2 ? P.orange : P.rubellite); g.fillRect(28, 520, 904 * Math.min(1, p / t.secs), 4); text(tag(t.hdr), 932, 510, P.dim, 16, 'right');
+      if (paused) text('paused', 480, 280, P.text, 30, 'center');
+      if (overlay) { var o = new ZP.List(); ZP.drawSoundCheck(o, an, 600, 60, 340, 380); draw(o); text('peak ' + an.peakDb.toFixed(1) + '  rms ' + an.rmsDb.toFixed(1) + ' dBFS', 612, 128, P.text, 14); text('corr ' + an.correlation.toFixed(2) + '  width ' + an.width.toFixed(2) + (ZP.monoWarn(an) ? '  MONO!' : ''), 612, 148, ZP.monoWarn(an) ? P.ruby : P.dim, 14); }
+    } else {
+      text('ZERO-G PLAYER', 480, 200, P.rubellite, 44, 'center'); text('Press "Play demo beat", or open or drop your own .wav files.', 480, 250, P.dim, 18, 'center');
+      tracks.forEach(function (t, i) { text(t.name, 80, 180 + i * 28, i === sel ? P.text : P.dim, 18); });
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script></body></html>

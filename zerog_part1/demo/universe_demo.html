@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZERO-G SPACE: universe launcher (mini demo)</title>
+<style>
+  :root { --ground:#080410; --ink:#e9e4f2; --dim:#9a90b0; --mag:#c81478; }
+  html,body { margin:0; background:#050209; color:var(--ink); font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .wrap { max-width:1100px; margin:0 auto; padding:14px 12px 28px; }
+  canvas { display:block; width:100%; aspect-ratio:960/544; background:var(--ground); border-radius:6px; outline:none; touch-action:none; cursor:grab; }
+  canvas:focus-visible { box-shadow:0 0 0 2px var(--mag); }
+  h1 { font-size:15px; font-weight:600; letter-spacing:.02em; margin:0 0 8px; }
+  h1 span { color:var(--mag); }
+  .keys { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:4px 18px; margin:12px 2px 0; color:var(--dim); font-size:13px; }
+  .keys b { color:var(--ink); font-weight:600; }
+  .note { margin:12px 2px 0; color:var(--dim); font-size:12.5px; max-width:80ch; }
+  @media (prefers-reduced-motion: reduce) { canvas { cursor:default; } }
+</style></head>
+<body><div class="wrap">
+<h1><span>ZERO-G</span> SPACE &mdash; universe launcher, mini demo</h1>
+<canvas id="c" width="960" height="544" tabindex="0" aria-label="3D universe of app planets. Arrow keys or WASD fly, R and F move forward and back."></canvas>
+<div class="keys">
+  <div><b>Arrows / WASD</b> &nbsp;fly left, right, up, down</div>
+  <div><b>R</b> forward &nbsp; <b>F</b> back (hold)</div>
+  <div><b>Q</b> shrink &nbsp; <b>E</b> grow (otherwise automatic)</div>
+  <div><b>Enter</b> launch the planet in the reticle</div>
+  <div><b>Tab</b> warp strip &nbsp; <b>&larr; &rarr;</b> choose &nbsp; <b>Enter</b> fly</div>
+  <div><b>H</b> home &nbsp; <b>Esc</b> close strip</div>
+  <div><b>Mouse</b> drag to pan, wheel to change size</div>
+  <div><b>Gamepad</b> stick, RB/LB = z, X/Y size, A launch, Back warp, Start home</div>
+</div>
+<p class="note">The flight, scale, layout and warp maths here are a JavaScript port of the C++ that runs on the Vita; a parity check compares them to 1e-7. The apps and artwork are made up. The real launcher reads your installed apps and their own images. Nothing here has run on a Vita.</p>
+</div>
+<script>
+// JS port of include/zerog/universe.h (layout, flight, projection, warp). Used by the browser demo and checked
+// against the C++ by demo/parity.js. Keep it line-for-line with the header; the header is the source of truth.
+(function (root) {
+  'use strict';
+  const K = { planetRadius: 1.0, minGap: 0.6, baseSpeed: 3.0, minLogScale: -9.0, maxLogScale: 4.1, bank: 0.15, near: 0.05, farFade: 400.0, reachPx: 60.0 };
+  const hash32 = (h) => { h = (h ^ (h >>> 16)) >>> 0; h = Math.imul(h, 0x7feb352d) >>> 0; h = (h ^ (h >>> 15)) >>> 0; h = Math.imul(h, 0x846ca68b) >>> 0; h = (h ^ (h >>> 16)) >>> 0; return h; };
+  const hashStr = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h = (h ^ (s.charCodeAt(i) & 255)) >>> 0; h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; };
+  const u = (h) => (h >>> 8) / 16777216;
+  const letterOf = (c) => { const x = typeof c === 'string' ? c.charCodeAt(0) : c; if (x >= 65 && x <= 90) return String.fromCharCode(x); if (x >= 97 && x <= 122) return String.fromCharCode(x - 32); return '#'; };
+  const dist = (a, b) => { const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z; return Math.sqrt(dx * dx + dy * dy + dz * dz); };
+
+  class Universe {
+    build(keys) {
+      const n = keys ? keys.length : 0; this.planets = []; this.galaxies = []; this.targets = [];
+      for (let i = 0; i < n; i++) { const k = keys[i]; this.planets.push({ pos: { x: 0, y: 0, z: 0 }, radius: K.planetRadius * (0.85 + 0.3 * u(hash32((k.seed ^ 0xA5A5A5A5) >>> 0))), seed: k.seed >>> 0, galaxy: 0, letter: letterOf(k.letter) }); }
+      const groups = Array.from({ length: 28 }, () => []);
+      for (let i = 0; i < n; i++) { const L = this.planets[i].letter; const g = keys[i].recent ? 0 : (L === '#' ? 27 : 1 + (L.charCodeAt(0) - 65)); groups[g].push(i); }
+      const members = [];
+      for (let g = 0; g < 28; g++) {
+        if (groups[g].length === 0 && g !== 0) continue;
+        this.galaxies.push({ center: { x: 0, y: 0, z: 0 }, radius: this._layoutGroup(groups[g]), label: g === 0 ? '*' : (g === 27 ? '#' : String.fromCharCode(65 + g - 1)) });
+        members.push(groups[g]);
+      }
+      for (let k = 1; k < this.galaxies.length; k++) {
+        const theta = k * 2.399963229728653; let R = this.galaxies[0].radius + this.galaxies[k].radius + 8.0; let c = null;
+        for (let guard = 0; guard < 100000; guard++, R += 3.0) {
+          const zj = (u(hash32((Math.imul(k, 7919) + 11) >>> 0)) - 0.5) * R * 0.8;
+          c = { x: R * Math.cos(theta), y: R * Math.sin(theta) * 0.6, z: zj };
+          let clear = true; for (let j = 0; j < k && clear; j++) clear = dist(c, this.galaxies[j].center) >= this.galaxies[k].radius + this.galaxies[j].radius + 8.0;
+          if (clear) break;
+        }
+        this.galaxies[k].center = c;
+      }
+      for (let k = 0; k < this.galaxies.length; k++) for (const i of members[k]) { const p = this.planets[i], c = this.galaxies[k].center; p.pos = { x: p.pos.x + c.x, y: p.pos.y + c.y, z: p.pos.z + c.z }; p.galaxy = k; }
+      if (groups[0].length) this.targets.push({ label: '*', planet: groups[0][0] });
+      for (let g = 1; g < 28; g++) if (groups[g].length) this.targets.push({ label: g === 27 ? '#' : String.fromCharCode(65 + g - 1), planet: groups[g][0] });
+      const r0 = this.galaxies.length ? this.galaxies[0].radius : 0; this.home = { x: 0, y: 0, z: -(Math.max(r0, 3.0) * 1.8 + 4.0) };
+    }
+    _layoutGroup(idx) {
+      const c = idx.length; let G = 2.2 * Math.cbrt(Math.max(c, 1)) + 1.8, enclose = 0;
+      for (let a = 0; a < c; a++) {
+        const p = this.planets[idx[a]];
+        for (let attempt = 0; ; attempt++) {
+          if (attempt > 0 && attempt % 40 === 0) G *= 1.08;
+          const h = hash32((p.seed ^ Math.imul(attempt, 0x9E3779B1)) >>> 0);
+          const zc = 2.0 * u(hash32((h + 1) >>> 0)) - 1.0, phi = 2.0 * Math.PI * u(hash32((h + 2) >>> 0)), rr = Math.sqrt(Math.max(0.0, 1.0 - zc * zc));
+          const r = G * Math.cbrt(u(hash32((h + 3) >>> 0)));
+          const cand = { x: r * rr * Math.cos(phi), y: r * rr * Math.sin(phi), z: r * zc };
+          let ok = true; for (let b = 0; b < a && ok; b++) { const q = this.planets[idx[b]]; ok = dist(cand, q.pos) >= p.radius + q.radius + K.minGap; }
+          if (ok) { p.pos = cand; break; }
+        }
+        enclose = Math.max(enclose, Math.sqrt(p.pos.x * p.pos.x + p.pos.y * p.pos.y + p.pos.z * p.pos.z) + p.radius);
+      }
+      return enclose;
+    }
+  }
+
+  const cl = (v, lim) => (Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0);
+  const clampL = (v) => (Number.isFinite(v) ? Math.max(K.minLogScale, Math.min(K.maxLogScale, v)) : 0);
+
+  class Flight {
+    constructor(uni) { this.uni = uni; this.vel = { x: 0, y: 0, z: 0 }; this.roll = 0; this.Loff = 0; this.warp = { on: false }; this.hud = { focus: -1, distance: 0, scaleLog10: 0 }; this.setPos(uni.home); }
+    setPos(p) { this.pos = { x: p.x, y: p.y, z: p.z }; this.vel = { x: 0, y: 0, z: 0 }; this.warp = { on: false }; this.Loff = 0; this.L = this._autoL(p); }
+    get scale() { return Math.exp(this.L); }
+    get warping() { return this.warp.on; }
+    get speed() { return Math.hypot(this.vel.x, this.vel.y, this.vel.z); }
+    nearestSurface() { return this._surfaceAt(this.pos); }
+    _surfaceAt(p) { let m = 1e300; for (const q of this.uni.planets) m = Math.min(m, dist(p, q.pos) - q.radius); return m; }
+    _autoL(p) { const d = this._surfaceAt(p); return d > 1e200 ? 0.0 : clampL(Math.log(Math.max(0.35 * d, 1e-12))); }
+    _collide() {
+      for (const q of this.uni.planets) {
+        let dx = this.pos.x - q.pos.x, dy = this.pos.y - q.pos.y, dz = this.pos.z - q.pos.z; const d = Math.sqrt(dx * dx + dy * dy + dz * dz), minD = q.radius * 1.02;
+        if (d >= minD) continue;
+        if (d < 1e-9) { dx = 0; dy = 0; dz = -1; } else { dx /= d; dy /= d; dz /= d; }
+        this.pos = { x: q.pos.x + dx * minD, y: q.pos.y + dy * minD, z: q.pos.z + dz * minD };
+        const vn = this.vel.x * dx + this.vel.y * dy + this.vel.z * dz; if (vn < 0) { this.vel.x -= vn * dx; this.vel.y -= vn * dy; this.vel.z -= vn * dz; }
+      }
+    }
+    _startWarp(end) {
+      const d = dist(this.pos, end);
+      this.warp = { on: true, a: { ...this.pos }, b: end, L0: this.L, L1: this._autoL(end), t: 0, dur: Math.min(6.0, 1.2 + 0.9 * Math.log(1.0 + d)), bump: Math.min(3.0, 0.5 * Math.log(1.0 + d)) };
+      this.vel = { x: 0, y: 0, z: 0 };
+    }
+    warpTo(planet) {
+      if (planet < 0 || planet >= this.uni.planets.length) return;
+      const pl = this.uni.planets[planet]; let end = { x: pl.pos.x, y: pl.pos.y, z: pl.pos.z - 3.0 * pl.radius };
+      for (const m of [3.0, 4.5, 7.0, 10.0]) {
+        const c = { x: pl.pos.x, y: pl.pos.y, z: pl.pos.z - m * pl.radius }; let clear = true;
+        for (let i = 0; i < this.uni.planets.length && clear; i++) { if (i === planet) continue; const q = this.uni.planets[i]; clear = dist(c, q.pos) - q.radius >= 0.3; }
+        if (clear) { end = c; break; }
+      }
+      this._startWarp(end);
+    }
+    goHome() { this._startWarp({ ...this.uni.home }); }
+    step(dt, raw) {
+      dt = (dt > 0 && Number.isFinite(dt)) ? Math.min(dt, 0.1) : 0.0;
+      const inp = { sx: cl(raw.sx || 0, 1), sy: cl(raw.sy || 0, 1), z: cl(raw.z || 0, 1), shrink: cl(raw.shrink || 0, 1), pinch: cl(raw.pinch || 0, 0.5), dragX: cl(raw.dragX || 0, 1), dragY: cl(raw.dragY || 0, 1) };
+      if (raw.home) this.goHome(); else if (raw.warp) this.warpTo(raw.warpTarget);
+      const moving = Math.abs(inp.sx) > 0.05 || Math.abs(inp.sy) > 0.05 || Math.abs(inp.z) > 0.05 || Math.abs(inp.shrink) > 0.05 || Math.abs(inp.pinch) > 0 || inp.dragX !== 0 || inp.dragY !== 0;
+      const rollTarget = K.bank * inp.sx;
+      if (this.warp.on && !(moving && !raw.home && !raw.warp)) {
+        const w = this.warp; w.t += dt; const uu = Math.min(1.0, w.t / w.dur), s = uu * uu * (3 - 2 * uu);
+        this.pos = { x: w.a.x + (w.b.x - w.a.x) * s, y: w.a.y + (w.b.y - w.a.y) * s, z: w.a.z + (w.b.z - w.a.z) * s };
+        this.L = clampL(w.L0 + (w.L1 - w.L0) * s + w.bump * Math.sin(Math.PI * s));
+        this.vel = { x: 0, y: 0, z: 0 }; this._collide(); this.roll += (0 - this.roll) * (1 - Math.exp(-dt * 5));
+        if (uu >= 1.0) { w.on = false; this.pos = { ...w.b }; this._collide(); this.Loff = 0; this.L = clampL(w.L1); }
+        return;
+      }
+      if (this.warp.on) { this.warp.on = false; this.vel = { x: 0, y: 0, z: 0 }; }
+      const sc = Math.exp(this.L); let wx = inp.sx, wy = inp.sy, wz = inp.z; const m = Math.sqrt(wx * wx + wy * wy + wz * wz);
+      if (m > 1.0) { wx /= m; wy /= m; wz /= m; }
+      const k = 1 - Math.exp(-dt * 6.0), v = sc * K.baseSpeed;
+      this.vel.x += (wx * v - this.vel.x) * k; this.vel.y += (wy * v - this.vel.y) * k; this.vel.z += (wz * v - this.vel.z) * k;
+      this.pos.x += this.vel.x * dt + -inp.dragX * sc * 12.0; this.pos.y += this.vel.y * dt + inp.dragY * sc * 12.0; this.pos.z += this.vel.z * dt;
+      this._collide();
+      if (inp.shrink !== 0) this.Loff -= inp.shrink * dt * 1.5; else this.Loff *= Math.exp(-dt * 2.0);
+      this.Loff = Math.max(-5.0, Math.min(5.0, this.Loff + inp.pinch));
+      this.L = clampL(this.L + (clampL(this._autoL(this.pos) + this.Loff) - this.L) * (1 - Math.exp(-dt * 2.5)));
+      this.roll += (rollTarget - this.roll) * (1 - Math.exp(-dt * 5));
+    }
+    project(w, h) {
+      const out = [], stars = []; this.hud = { focus: -1, distance: 0, scaleLog10: this.L / 2.302585092994046 };
+      const cx = w * 0.5, cy = h * 0.5, f = 0.9 * h, sc = Math.exp(this.L), cr = Math.cos(this.roll), sr = Math.sin(this.roll);
+      const pls = this.uni.planets;
+      for (let i = 0; i < pls.length; i++) {
+        const p = pls[i], rx = p.pos.x - this.pos.x, ry = p.pos.y - this.pos.y, dz = p.pos.z - this.pos.z;
+        if (!(dz > K.near * sc)) continue;
+        const x0 = f * rx / dz, y0 = -f * ry / dz, rad = f * p.radius / dz, sx = cx + x0 * cr - y0 * sr, sy = cy + x0 * sr + y0 * cr;
+        if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(rad) || rad < 0.4) continue;
+        if (sx + rad < 0 || sx - rad > w || sy + rad < 0 || sy - rad > h) continue;
+        const rel = dz / sc, a = rel <= K.farFade ? 1.0 : Math.max(0.0, 1.0 - (rel - K.farFade) / (2 * K.farFade));
+        if (a <= 0) continue;
+        out.push({ sx, sy, sr: rad, depth: dz, alpha: a, index: i, focused: false, reachable: false });
+      }
+      out.sort((a, b) => b.depth - a.depth);
+      let inside = -1, near = -1, best = 1.2;
+      for (let k = 0; k < out.length; k++) { const d = out[k], ratio = Math.hypot(d.sx - cx, d.sy - cy) / Math.max(1e-6, d.sr); if (ratio <= 1.0) inside = k; else if (ratio < best) { best = ratio; near = k; } }
+      const fk = inside >= 0 ? inside : near;
+      if (fk >= 0) { const d = out[fk]; d.focused = true; d.reachable = d.sr >= K.reachPx; this.hud.focus = d.index; this.hud.distance = dist(this.pos, pls[d.index].pos) - pls[d.index].radius; }
+      const relv = Math.max(-1.0, Math.min(1.0, this.vel.z / (sc * K.baseSpeed)));
+      for (let i = 0; i < 200; i++) {
+        const hh = hash32((Math.imul(i, 2654435761) + 17) >>> 0), ang = 2.0 * Math.PI * u(hh), layer = 0.25 + 0.75 * u(hash32((hh + 1) >>> 0)), r0 = u(hash32((hh + 2) >>> 0));
+        let rr = r0 + this.pos.z * 0.002 * layer; rr -= Math.floor(rr);
+        const rad = rr * rr * 0.7 * w, x0 = Math.cos(ang) * rad, y0 = Math.sin(ang) * rad, sx = cx + x0 * cr - y0 * sr, sy = cy + x0 * sr + y0 * cr;
+        if (sx < 0 || sx >= w || sy < 0 || sy >= h || !Number.isFinite(sx) || !Number.isFinite(sy)) continue;
+        stars.push({ sx, sy, len: Math.max(0, relv) * 14.0 * rr * layer, bright: (0.3 + 0.7 * layer) * Math.min(1.0, rr * 3.0) });
+      }
+      return { items: out, stars };
+    }
+  }
+  const api = { K, hash32, hashStr, letterOf, Universe, Flight, dist };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ZU = api;
+})(typeof self !== 'undefined' ? self : this);
+
+</script>
+<script>
+(() => {
+  'use strict';
+  const W = 960, H = 544, MAG = '#c81478';
+  const cv = document.getElementById('c'), g = cv.getContext('2d');
+  const A1 = ['Void','Neon','Crystal','Iron','Lunar','Solar','Pixel','Rogue','Echo','Cobalt','Amber','Silent','Hollow','Rapid','Frozen','Golden','Wild','Ghost','Turbo','Velvet'];
+  const A2 = ['Runner','Tactics','Legends','Racer','Quest','Arena','Garden','Drift','Siege','Odyssey','Hunter','Sprint','Kingdom','Pilot','Harbor','Circuit','Chronicle','Fighter','Tides','Engine'];
+  const apps = []; const names = new Set();
+  for (let i = 0; apps.length < 132; i++) {
+    const s = ZU.hash32(ZU.hashStr('demo' + i)); const t = A1[s % A1.length] + ' ' + A2[(s >>> 8) % A2.length];
+    if (names.has(t)) continue; names.add(t);
+    apps.push({ title: t, seed: ZU.hashStr(t), letter: ZU.letterOf(t[0]), recent: false });
+  }
+  apps.sort((a, b) => a.title.localeCompare(b.title)); for (let i = 0; i < 9; i++) apps[(i * 14) % apps.length].recent = true;
+  const uni = new ZU.Universe(); uni.build(apps); const flight = new ZU.Flight(uni);
+
+  // ---- procedural art at three levels, cached like the real app does ----
+  const hue = (seed, k) => (ZU.hash32(seed + k) % 360);
+  function makeArt(app, w, h) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+    const h1 = hue(app.seed, 1), h2 = (h1 + 40 + ZU.hash32(app.seed + 2) % 90) % 360;
+    const gr = x.createLinearGradient(0, 0, w, h); gr.addColorStop(0, `hsl(${h1} 70% 34%)`); gr.addColorStop(1, `hsl(${h2} 75% 16%)`); x.fillStyle = gr; x.fillRect(0, 0, w, h);
+    const n = 3 + ZU.hash32(app.seed + 3) % 4;
+    for (let i = 0; i < n; i++) { const q = ZU.hash32(app.seed * 7 + i); x.fillStyle = `hsla(${(h1 + i * 50) % 360} 80% ${45 + (q % 25)}% / .55)`; const cx = (q % 1000) / 1000 * w, cy = ((q >>> 10) % 1000) / 1000 * h, r = (0.12 + ((q >>> 20) % 100) / 100 * 0.3) * Math.min(w, h);
+      x.beginPath(); if (i % 2) { x.arc(cx, cy, r, 0, 6.283); } else { x.moveTo(cx, cy - r); x.lineTo(cx + r, cy + r * 0.8); x.lineTo(cx - r, cy + r * 0.8); x.closePath(); } x.fill(); }
+    x.fillStyle = 'rgba(255,255,255,.92)'; x.font = `600 ${Math.round(Math.min(w, h) * 0.17)}px ui-sans-serif,system-ui,sans-serif`; x.textBaseline = 'bottom'; x.fillText(app.title, w * 0.06, h * 0.94, w * 0.88);
+    return c;
+  }
+  const iconCache = new Map(), largeCache = new Map(); let stat = { large: 0 };
+  function lru(map, key, max, make) { let v = map.get(key); if (v) { map.delete(key); map.set(key, v); return v; } v = make(); map.set(key, v); while (map.size > max) map.delete(map.keys().next().value); return v; }
+  const iconOf = (i) => lru(iconCache, i, 24, () => makeArt(apps[i], 128, 128));
+  const largeOf = (i) => lru(largeCache, i, 4, () => makeArt(apps[i], 420, 250));   // stands in for an 840x500 LiveArea image
+
+  // ---- input ----
+  const keys = new Set(); let strip = false, stripSel = 0, dive = 0, diveIdx = -1, toast = '', toastT = 0, drag = null, wheel = 0, edge = { home: false, launch: false, tab: false, left: false, right: false, esc: false };
+  addEventListener('keydown', (e) => { if (document.activeElement !== cv) return;
+    const k = e.key.toLowerCase(); if (['arrowup','arrowdown','arrowleft','arrowright',' ','tab'].includes(k)) e.preventDefault();
+    if (!keys.has(k)) { if (k === 'h') edge.home = true; if (k === 'enter' || k === ' ') edge.launch = true; if (k === 'tab' || k === 'g') edge.tab = true; if (k === 'arrowleft') edge.left = true; if (k === 'arrowright') edge.right = true; if (k === 'escape') edge.esc = true; }
+    keys.add(k); });
+  addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+  cv.addEventListener('blur', () => keys.clear());
+  const pts = new Map(); let pinch0 = 0, pinchAcc = 0;
+  cv.addEventListener('pointerdown', (e) => { cv.focus(); cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); } });
+  cv.addEventListener('pointermove', (e) => { const p = pts.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 1) { drag = drag || { x: 0, y: 0 }; drag.x += dx / cv.clientWidth; drag.y += dy / cv.clientHeight; }
+    else if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch0 > 1 && d > 1) pinchAcc += -Math.log(d / pinch0); pinch0 = d; } });
+  const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); wheel += Math.max(-1, Math.min(1, e.deltaY / 100)) * 0.25; }, { passive: false });
+  let padPrev = [];
+  function readPad() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : []; const p = [...pads].find((x) => x && x.connected); if (!p) { padPrev = []; return null; }
+    const dz = (v) => (Math.abs(v) < 0.2 ? 0 : (v > 0 ? (v - 0.2) / 0.8 : (v + 0.2) / 0.8)); const b = (i) => !!(p.buttons[i] && p.buttons[i].pressed); const pr = (i) => b(i) && !padPrev[i];
+    const r = { sx: dz(p.axes[0] || 0), sy: -dz(p.axes[1] || 0), z: (b(5) ? 1 : 0) - (b(4) ? 1 : 0), shrink: (b(2) ? 1 : 0) - (b(3) ? 1 : 0), launch: pr(0), esc: pr(1), tab: pr(8), home: pr(9), left: pr(14), right: pr(15) };
+    padPrev = p.buttons.map((x, i) => b(i)); return r;
+  }
+
+  // ---- loop ----
+  let last = performance.now(), frame = 0;
+  function loop(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now; frame++;
+    const gp = readPad(); const inp = {};
+    if (edge.tab || (gp && gp.tab)) { if (strip) strip = false; else if (uni.targets.length) strip = true; }
+    if (strip) {
+      if (edge.right || (gp && gp.right)) stripSel = Math.min(stripSel + 1, uni.targets.length - 1);
+      if (edge.left || (gp && gp.left)) stripSel = Math.max(stripSel - 1, 0);
+      if (edge.esc || (gp && gp.esc)) strip = false;
+      if (edge.launch || (gp && gp.launch)) { flight.warpTo(uni.targets[stripSel].planet); strip = false; edge.launch = false; if (gp) gp.launch = false; }
+    } else if (dive <= 0) {
+      const k = (n) => keys.has(n);
+      inp.sx = (k('d') || k('arrowright') ? 1 : 0) - (k('a') || k('arrowleft') ? 1 : 0); inp.sy = (k('w') || k('arrowup') ? 1 : 0) - (k('s') || k('arrowdown') ? 1 : 0);
+      inp.z = (k('r') ? 1 : 0) - (k('f') ? 1 : 0); inp.shrink = (k('q') ? 1 : 0) - (k('e') ? 1 : 0);
+      if (gp) { if (Math.abs(gp.sx) > Math.abs(inp.sx)) inp.sx = gp.sx; if (Math.abs(gp.sy) > Math.abs(inp.sy)) inp.sy = gp.sy; if (gp.z) inp.z = gp.z; if (gp.shrink) inp.shrink = gp.shrink; }
+      if (drag) { inp.dragX = drag.x; inp.dragY = drag.y; drag = null; } if (pinchAcc) { inp.pinch = pinchAcc; pinchAcc = 0; } if (wheel) { inp.pinch = (inp.pinch || 0) + wheel; wheel = 0; }
+      if (edge.home || (gp && gp.home)) inp.home = true;
+    } else { inp.z = 1; dive += dt; }
+    flight.step(dt, inp);
+    const { items, stars } = flight.project(W, H);
+    if (!strip && dive <= 0 && (edge.launch || (gp && gp.launch))) { for (const d of items) if (d.focused && d.reachable) { dive = 0.001; diveIdx = d.index; } }
+    if (dive > 0.6) { toast = `Would launch: ${apps[diveIdx].title}`; toastT = 2.4; dive = 0; flight.step(0, { z: -1 }); }
+    edge = { home: false, launch: false, tab: false, left: false, right: false, esc: false }; if (toastT > 0) toastT -= dt;
+    draw(items, stars); requestAnimationFrame(loop);
+  }
+
+  function hsl(seed, a, l = 62) { return `hsla(${hue(seed, 1)} 75% ${l}% / ${a})`; }
+  function draw(items, stars) {
+    g.fillStyle = '#080410'; g.fillRect(0, 0, W, H);
+    for (const s of stars) { const c = Math.round(50 + 190 * s.bright); g.strokeStyle = g.fillStyle = `rgb(${c},${c},${Math.min(255, c + 12)})`;
+      if (s.len > 1.5) { g.lineWidth = 1; g.beginPath(); g.moveTo(s.sx, s.sy); g.lineTo(s.sx - (s.sx - 480) * s.len * 0.04, s.sy - (s.sy - 272) * s.len * 0.04); g.stroke(); } else g.fillRect(s.sx, s.sy, s.bright > 0.7 ? 2 : 1, s.bright > 0.7 ? 2 : 1); }
+    let focusInfo = null;
+    for (const d of items) {
+      const a = apps[d.index], r = d.sr, al = d.alpha;
+      if (r < 1.6) { g.fillStyle = hsl(a.seed, al); g.fillRect(d.sx - 1, d.sy - 1, 2, 2); continue; }
+      if (r < 6) { g.fillStyle = hsl(a.seed, al * 0.8); g.beginPath(); g.arc(d.sx, d.sy, r, 0, 6.283); g.fill(); continue; }
+      g.globalAlpha = al;
+      if (d.focused) { g.fillStyle = 'rgba(200,20,120,.55)'; g.beginPath(); g.arc(d.sx, d.sy, r * 1.10, 0, 6.283); g.fill(); } else { g.fillStyle = hsl(a.seed, 0.12); g.beginPath(); g.arc(d.sx, d.sy, r * 1.16, 0, 6.283); g.fill(); }
+      g.fillStyle = hsl(a.seed, 0.65); g.beginPath(); g.arc(d.sx, d.sy, r, 0, 6.283); g.fill();
+      g.fillStyle = '#140810'; g.beginPath(); g.arc(d.sx, d.sy, r * 0.955, 0, 6.283); g.fill();
+      let tex = null, level = 'far';
+      if (r >= 160) { tex = largeOf(d.index); level = 'large'; } else if (r >= 40) { tex = iconOf(d.index); level = 'icon'; }
+      if (tex) { const s = (r * 2 * 0.92) / Math.hypot(tex.width, tex.height); g.drawImage(tex, d.sx - tex.width * s / 2, d.sy - tex.height * s / 2, tex.width * s, tex.height * s); }
+      else if (r > 16) { g.fillStyle = hsl(a.seed, 0.9, 55); g.font = `600 ${Math.max(8, r * 0.9)}px ui-sans-serif,system-ui,sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(a.title[0], d.sx, d.sy); g.textAlign = 'start'; }
+      g.fillStyle = 'rgba(255,255,255,.33)'; g.beginPath(); g.arc(d.sx - r * 0.42, d.sy - r * 0.46, r * 0.10, 0, 6.283); g.fill();
+      g.globalAlpha = 1;
+      if (d.focused) focusInfo = { d, a, level };
+    }
+    g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 1.5; g.beginPath(); g.arc(480, 272, 14, 0, 6.283); g.stroke();
+    if (!items.length && !strip && dive <= 0) { g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,.85)'; g.font = '600 16px ui-sans-serif,system-ui,sans-serif'; g.fillText('Nothing ahead', 480, 320); g.font = '13px ui-sans-serif,system-ui,sans-serif'; g.fillStyle = 'rgba(255,255,255,.6)'; g.fillText('Press H to fly home, or Tab to warp to a letter', 480, 342); g.textAlign = 'start'; }
+    g.font = '14px ui-sans-serif,system-ui,sans-serif'; g.textBaseline = 'alphabetic';
+    if (focusInfo && dive <= 0 && focusInfo.d.sr > 14) { const { d, a, level } = focusInfo; g.fillStyle = '#fff'; g.font = '600 17px ui-sans-serif,system-ui,sans-serif'; g.textAlign = 'center';
+      g.fillText(a.title, d.sx, Math.min(d.sy + d.sr * 1.2 + 24, 505)); g.font = '12px ui-sans-serif,system-ui,sans-serif'; g.fillStyle = 'rgba(255,255,255,.6)';
+      g.fillText(d.reachable ? `Enter to launch  ·  art: ${level}` : `fly closer to launch  ·  art: ${level}`, d.sx, Math.min(d.sy + d.sr * 1.2 + 42, 522)); g.textAlign = 'start'; }
+    const h = flight.hud; g.textAlign = 'right'; g.font = '600 14px ui-sans-serif,system-ui,sans-serif'; g.fillStyle = MAG; g.fillText(`size 1e${h.scaleLog10 >= 0 ? '+' : ''}${h.scaleLog10.toFixed(1)}`, 940, 28);
+    if (h.focus >= 0) { g.fillStyle = 'rgba(255,255,255,.6)'; g.font = '13px ui-sans-serif,system-ui,sans-serif'; g.fillText(`${h.distance.toFixed(1)} away`, 940, 48); } g.textAlign = 'start';
+    if (!strip) { g.fillStyle = 'rgba(255,255,255,.55)'; g.font = '12px ui-sans-serif,system-ui,sans-serif'; g.fillText('R / F forward, back    Q / E size    Tab warp    H home    Enter launch', 16, 532); }
+    if (strip) { g.fillStyle = 'rgba(20,8,16,.82)'; g.fillRect(0, 440, W, 104);
+      uni.targets.forEach((t, i) => { const x = 40 + 38 * i, sel = i === stripSel; if (sel) { g.fillStyle = MAG; g.fillRect(x - 6, 462, 30, 34); } g.fillStyle = sel ? '#fff' : 'rgba(255,255,255,.8)'; g.font = '600 19px ui-sans-serif,system-ui,sans-serif'; g.fillText(t.label, x, 488); });
+      g.fillStyle = 'rgba(255,255,255,.8)'; g.font = '13px ui-sans-serif,system-ui,sans-serif'; g.fillText((uni.targets[stripSel].label === '*' ? '* = Recent    ' : '') + 'left / right choose    Enter fly    Esc close', 40, 520); }
+    if (dive > 0) { g.fillStyle = `rgba(255,255,255,${Math.min(1, dive / 0.6)})`; g.fillRect(0, 0, W, H); }
+    if (toastT > 0) { g.fillStyle = 'rgba(20,8,16,.9)'; g.fillRect(300, 230, 360, 44); g.fillStyle = '#fff'; g.font = '600 16px ui-sans-serif,system-ui,sans-serif'; g.textAlign = 'center'; g.fillText(toast, 480, 258); g.textAlign = 'start'; }
+  }
+  requestAnimationFrame(loop);
+  window.__zerog = { flight, uni, apps };
+})();
+</script></body></html>
