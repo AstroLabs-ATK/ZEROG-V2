@@ -1,0 +1,4 @@
+Upstream: https://github.com/intermynd-instruments/psvita-usb-audio-midi
+Commit:   71a850b4d153a4645a520eb6ae868649478636da (2026-08-12), plugin v0.2, API 0x00030000
+License:  MIT (see upstream/LICENSE and upstream/THIRD_PARTY_NOTICES.md)
+Changes:  none; this directory is an unmodified copy (the .github folder was left out). Our changes will live outside it.
