@@ -12,6 +12,9 @@
 #include <psp2/power.h>
 #include <psp2/ctrl.h>
 #include <psp2/appmgr.h>
+#ifndef SCE_APPMGR_APP_PARAM_TITLE_ID
+#define SCE_APPMGR_APP_PARAM_TITLE_ID 12   // VitaSDK headers do not name it; VitaShell passes 12 for the title id
+#endif
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/gxm.h>
