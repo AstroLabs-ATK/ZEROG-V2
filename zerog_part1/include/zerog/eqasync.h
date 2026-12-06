@@ -7,7 +7,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <thread>
+#ifndef ZEROG_NO_STD_THREAD
+#include <thread>   // not available on the Vita: define ZEROG_NO_STD_THREAD and call workOnce() from your own thread
+#endif
 #include "zerog/passiveeq.h"
 
 namespace zerog {
@@ -22,7 +24,9 @@ class AsyncEq {
   // Not realtime. Starts flat/instant at `initial`, then (re)starts the worker.
   void prepare(double sr, const Settings& initial) {
     stop(); eq_.prepare(sr); eq_.setNow(initial); { int32_t v[kWords]; packPlain(initial, v); for (int i = 0; i < kWords; ++i) { mail_[i].store(v[i]); lastReq_[i] = v[i]; } } seq_.store(0); builtSeq_ = 0; state_.store(kFree); quit_.store(false);
+#ifndef ZEROG_NO_STD_THREAD
     worker_ = std::thread([this] { loop(); });
+#endif
   }
   // One requesting thread at a time (the audio thread, say), no allocation, no locks. The newest request wins; repeating the last request does nothing.
   void request(const Settings& s) {
@@ -39,7 +43,22 @@ class AsyncEq {
   }
   int installs() const { return installs_; }
   PassiveEq& eq() { return eq_; }
-  void stop() { if (worker_.joinable()) { quit_.store(true); worker_.join(); } }
+  // Stops the worker thread (if this class owns one). With ZEROG_NO_STD_THREAD the caller's own thread must have stopped calling workOnce().
+  void stop() {
+#ifndef ZEROG_NO_STD_THREAD
+    if (worker_.joinable()) { quit_.store(true); worker_.join(); }
+#endif
+  }
+  // One pass of the designer: builds a plan if a new request is waiting and the audio thread has taken the last one. Call it every few ms from
+  // exactly ONE non-audio thread (with ZEROG_NO_STD_THREAD that is your own thread; otherwise the class does it). Returns true when it built one.
+  bool workOnce() {
+    if (state_.load(std::memory_order_acquire) != kFree) return false;
+    const uint32_t q = seq_.load(std::memory_order_acquire); if ((q & 1u) || q == builtSeq_) return false;
+    int32_t v[kWords]; for (int i = 0; i < kWords; ++i) v[i] = mail_[i].load(std::memory_order_relaxed);
+    if (seq_.load(std::memory_order_acquire) != q) return false;                  // a request landed while reading: try again next pass
+    Settings s; unpackSet(v, s.a); unpackSet(v + kSetInts, s.b); s.midSide = v[2 * kSetInts] != 0; s.makeup = v[2 * kSetInts + 1] == 1 ? Makeup::Tube : Makeup::Clean;
+    eq_.build(s, plan_); builtSeq_ = q; state_.store(kReady, std::memory_order_release); return true;
+  }
 
  private:
   static constexpr int kSetInts = 17, kWords = 2 * kSetInts + 2;
@@ -52,20 +71,16 @@ class AsyncEq {
     s.hiBoost = v[11]; s.hiBoostCorner = v[12]; s.hiAtten = v[13]; s.hiAttenCorner = v[14]; s.hpf = v[15]; s.lpf = v[16];
   }
   static void packPlain(const Settings& s, int32_t* v) { packSet(s.a, v); packSet(s.b, v + kSetInts); v[2 * kSetInts] = s.midSide ? 1 : 0; v[2 * kSetInts + 1] = int32_t(s.makeup); }
-  void loop() {
-    while (!quit_.load()) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(3));
-      if (state_.load(std::memory_order_acquire) != kFree) continue;
-      const uint32_t q = seq_.load(std::memory_order_acquire); if ((q & 1u) || q == builtSeq_) continue;
-      int32_t v[kWords]; for (int i = 0; i < kWords; ++i) v[i] = mail_[i].load(std::memory_order_relaxed);
-      if (seq_.load(std::memory_order_acquire) != q) continue;                       // a request landed while reading: try again
-      Settings s; unpackSet(v, s.a); unpackSet(v + kSetInts, s.b); s.midSide = v[2 * kSetInts] != 0; s.makeup = v[2 * kSetInts + 1] == 1 ? Makeup::Tube : Makeup::Clean;
-      eq_.build(s, plan_); builtSeq_ = q; state_.store(kReady, std::memory_order_release);
-    }
-  }
+#ifndef ZEROG_NO_STD_THREAD
+  void loop() { while (!quit_.load()) { std::this_thread::sleep_for(std::chrono::milliseconds(3)); workOnce(); } }
+#endif
   enum : int { kFree = 0, kReady = 1 };
   PassiveEq eq_; PassiveEq::Plan plan_;
-  std::atomic<int32_t> mail_[kWords]; int32_t lastReq_[kWords] = {}; std::atomic<uint32_t> seq_{0}; uint32_t builtSeq_ = 0; std::atomic<int> state_{kFree}; std::atomic<bool> quit_{false}; std::thread worker_; int installs_ = 0;
+  std::atomic<int32_t> mail_[kWords]; int32_t lastReq_[kWords] = {}; std::atomic<uint32_t> seq_{0}; uint32_t builtSeq_ = 0; std::atomic<int> state_{kFree}; std::atomic<bool> quit_{false};
+#ifndef ZEROG_NO_STD_THREAD
+  std::thread worker_;
+#endif
+  int installs_ = 0;
 };
 
 }  // namespace eq
