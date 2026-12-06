@@ -40,7 +40,7 @@ if(ZGUSB_UPSTREAM_DIR AND ZGUSB_UPSTREAM_BUILD)
   target_include_directories(zgfx_audio PRIVATE ${ZGUSB_UPSTREAM_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../usb/bridge ${INC})
   target_compile_definitions(zgfx_audio PRIVATE ZGUSB=1)
   target_link_directories(zgfx_audio PRIVATE ${ZGUSB_UPSTREAM_BUILD})
-  target_link_libraries(zgfx_audio psvita_usb_audio_midi_client_stub_weak SceThreadmgr_stub)
+  target_link_libraries(zgfx_audio psvita_usb_audio_midi_client_stub_weak)  # user-mode thread calls come from SceLibKernel_stub (already linked); there is no SceThreadmgr_stub
   message(STATUS "ZERO-G FX: USB bridge compiled into zgfx_audio")
 endif()
 unset(VITA_ELF_CREATE_FLAGS)
