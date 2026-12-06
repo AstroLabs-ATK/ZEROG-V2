@@ -1,0 +1,309 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 56fe022..b9c8b9b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -28,6 +28,8 @@ add_executable(${PROJECT_NAME}
+ target_link_libraries(${PROJECT_NAME}
+   SceBtForDriver_stub
+   SceCtrlForDriver_stub
++  SceIofilemgrForDriver_stub
++  SceRtcForDriver_stub
+   SceKernelSuspendForDriver_stub
+   SceSysclibForDriver_stub
+   SceSysmemForDriver_stub
+diff --git a/src/guard.h b/src/guard.h
+new file mode 100644
+index 0000000..bf0d811
+--- /dev/null
++++ b/src/guard.h
+@@ -0,0 +1,132 @@
++#ifndef GUARD_H
++#define GUARD_H
++
++// Boot guard. Before the plugin installs any hook it writes a "pending" flag; about 20 seconds after
++// a normal start it removes the flag. If the flag is still there at the next start, the last start
++// never finished (crash, hang or power cut), so the plugin switches itself off for good (a "disabled"
++// flag) until the user deletes that file. Holding L at boot skips plugins before this code runs, so a
++// bypassed boot changes nothing here; a failed boot followed by a bypassed boot is still caught on the
++// next normal boot, because the pending flag is left in place.
++//
++// The file system is passed in, so the logic can be tested on a PC.
++
++namespace Guard
++{
++
++enum Mode
++{
++    RUN = 0,           // install hooks
++    SAFE_FAILED_BOOT,  // pending flag found: last start never confirmed, now disabled
++    SAFE_DISABLED,     // disabled flag present
++    SAFE_NO_GUARD      // could not write the pending flag, so a failure could not be caught
++};
++
++struct Io
++{
++    bool (*exists)(const char *path);
++    bool (*write)(const char *path, const char *text); // create or truncate; true if everything was written
++    bool (*remove)(const char *path);
++    unsigned long long (*clockUs)();                    // real-time clock in microseconds, 0 if unknown
++};
++
++// ur0 is always available when taiHEN loads plugins; the copy goes to a place ordinary apps can read
++static const char *const kPending    = "ur0:tai/vitacontrol_pending";
++static const char *const kDisabled   = "ur0:tai/vitacontrol_disabled";
++static const char *const kStatus     = "ur0:tai/vitacontrol_status.txt";
++static const char *const kStatusCopy = "ux0:data/vitacontrol_status.txt";
++
++#define GUARD_CONFIRM_US (20 * 1000 * 1000)
++
++// Status file: line 1 is a single word, line 2 is for people, line 3 is "t=<clock in microseconds>" so an app
++// can tell whether it was written during the current boot
++inline void publish(const Io &io, const char *state, const char *line, bool copy)
++{
++    char text[240];
++    unsigned n = 0;
++    const char *parts[4] = { state, "\n", line, "\n" };
++    for (int i = 0; i < 4; i++)
++        for (const char *s = parts[i]; *s && n < 200; s++)
++            text[n++] = *s;
++
++    // t=<digits>
++    char digits[24];
++    int d = 0;
++    unsigned long long t = io.clockUs ? io.clockUs() : 0;
++    do { digits[d++] = char('0' + t % 10); t /= 10; } while (t && d < 23);
++    text[n++] = 't'; text[n++] = '=';
++    while (d) text[n++] = digits[--d];
++    text[n++] = '\n';
++    text[n] = 0;
++    io.write(kStatus, text);
++    if (copy)
++        io.write(kStatusCopy, text);
++}
++
++inline const char *stateOf(Mode m)
++{
++    switch (m)
++    {
++        case RUN:              return "waiting";
++        case SAFE_FAILED_BOOT: return "safe-failed-boot";
++        case SAFE_DISABLED:    return "safe-disabled";
++        default:               return "safe-no-guard";
++    }
++}
++
++inline const char *lineOf(Mode m)
++{
++    switch (m)
++    {
++        case RUN:              return "hooks installed, confirming after 20 s";
++        case SAFE_FAILED_BOOT: return "last start never finished, plugin switched off. Delete ur0:tai/vitacontrol_disabled to try again";
++        case SAFE_DISABLED:    return "switched off. Delete ur0:tai/vitacontrol_disabled to try again";
++        default:               return "could not write the guard flag, plugin not started";
++    }
++}
++
++inline Mode begin(const Io &io)
++{
++    if (io.exists(kDisabled))
++    {
++        publish(io, stateOf(SAFE_DISABLED), lineOf(SAFE_DISABLED), false);
++        return SAFE_DISABLED;
++    }
++
++    if (io.exists(kPending))
++    {
++        // Latch first; only clear the pending flag once the latch is down, so a failed write cannot let the next boot retry
++        if (io.write(kDisabled, "disabled after a start that never finished\n"))
++            io.remove(kPending);
++        publish(io, stateOf(SAFE_FAILED_BOOT), lineOf(SAFE_FAILED_BOOT), false);
++        return SAFE_FAILED_BOOT;
++    }
++
++    if (!io.write(kPending, "start in progress\n"))
++    {
++        publish(io, stateOf(SAFE_NO_GUARD), lineOf(SAFE_NO_GUARD), false);
++        return SAFE_NO_GUARD;
++    }
++
++    publish(io, "starting", "installing hooks", false);
++    return RUN;
++}
++
++// Called once the plugin has been running for GUARD_CONFIRM_US
++inline void confirm(const Io &io)
++{
++    if (io.remove(kPending))
++        publish(io, "ok", "running", true);
++    else
++        publish(io, "ok", "running, but the pending flag could not be cleared: next boot may switch the plugin off", true);
++}
++
++// Called when starting fails cleanly (nothing crashed), so the next boot is not blamed
++inline void abort(const Io &io, const char *why)
++{
++    io.remove(kPending);
++    publish(io, "start-failed", why, false);
++}
++
++}
++
++#endif // GUARD_H
+diff --git a/src/main.cpp b/src/main.cpp
+index 00d930a..5d1994e 100755
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -5,11 +5,14 @@
+ #include <psp2/touch.h>
+ #include <psp2kern/bt.h>
+ #include <psp2kern/ctrl.h>
++#include <psp2kern/io/fcntl.h>
+ #include <psp2kern/kernel/modulemgr.h>
++#include <psp2kern/kernel/rtc.h>
+ #include <psp2kern/kernel/suspend.h>
+ #include <psp2kern/kernel/threadmgr.h>
+ 
+ #include "controller.h"
++#include "guard.h"
+ #include "mempool.h"
+ 
+ #define MAX_CONTROLLERS 4
+@@ -56,6 +59,40 @@ static SceUID threadUid = -1;
+ 
+ static Controller *controllers[MAX_CONTROLLERS] = {};
+ 
++static Guard::Mode guardMode = Guard::RUN;
++
++static bool guardExists(const char *path)
++{
++    SceUID fd = ksceIoOpen(path, SCE_O_RDONLY, 0);
++    if (fd < 0) return false;
++    ksceIoClose(fd);
++    return true;
++}
++
++static bool guardWrite(const char *path, const char *text)
++{
++    SceUID fd = ksceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
++    if (fd < 0) return false;
++    int len = strlen(text);
++    int written = ksceIoWrite(fd, text, len);
++    ksceIoClose(fd);
++    return written == len;
++}
++
++static bool guardRemove(const char *path)
++{
++    return ksceIoRemove(path) >= 0;
++}
++
++static unsigned long long guardClock()
++{
++    SceRtcTick tick;
++    if (ksceRtcGetCurrentTick(&tick) < 0) return 0;
++    return tick.tick;
++}
++
++static const Guard::Io guardIo = { guardExists, guardWrite, guardRemove, guardClock };
++
+ static inline int clamp(int value, int min, int max)
+ {
+     if (value <= min) return min;
+@@ -327,11 +364,32 @@ static int callbackThread(SceSize args, void *argp)
+     SceUID callbackUid = ksceKernelCreateCallback("vitacontrol_callback", 0, bluetoothCallback, nullptr);
+     ksceBtRegisterCallback(callbackUid, 0, 0xFFFFFFFF, 0xFFFFFFFF);
+ 
++    SceInt64 start = ksceKernelGetSystemTimeWide();
++    bool confirmed = false;
++
+     while (true)
+     {
+-        // Idle and handle callbacks until the exit flag is set
++        // Once the plugin has run long enough, tell the boot guard that this start worked
++        SceUInt timeout = 0;
++        SceUInt *timeoutPtr = nullptr;
++        if (!confirmed)
++        {
++            SceInt64 left = start + GUARD_CONFIRM_US - ksceKernelGetSystemTimeWide();
++            if (left <= 0)
++            {
++                Guard::confirm(guardIo);
++                confirmed = true;
++            }
++            else
++            {
++                timeout = (SceUInt)left;
++                timeoutPtr = &timeout;
++            }
++        }
++
++        // Idle and handle callbacks until the exit flag is set (or it is time to confirm)
+         uint32_t outBits;
+-        int ret = ksceKernelWaitEventFlagCB(eventFlagUid, FLAG_EXIT, SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR_PAT, &outBits, nullptr);
++        int ret = ksceKernelWaitEventFlagCB(eventFlagUid, FLAG_EXIT, SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR_PAT, &outBits, timeoutPtr);
+         if (ret >= 0 && (outBits & FLAG_EXIT))
+             break;
+     }
+@@ -343,16 +401,41 @@ static int callbackThread(SceSize args, void *argp)
+     return 0;
+ }
+ 
++static int safeThread(SceSize args, void *argp)
++{
++    // Wait for the memory card to be mounted (or for an unload), then leave the status where apps can read it
++    uint32_t outBits;
++    SceUInt timeout = GUARD_CONFIRM_US;
++    ksceKernelWaitEventFlag(eventFlagUid, FLAG_EXIT, SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR_PAT, &outBits, &timeout);
++    Guard::publish(guardIo, Guard::stateOf(guardMode), Guard::lineOf(guardMode), true);
++    return 0;
++}
++
+ extern "C"
+ {
+ 
+ int moduleStart(SceSize args, void *argp)
+ {
++    // Check the boot guard before touching anything
++    guardMode = Guard::begin(guardIo);
++    if (guardMode != Guard::RUN)
++    {
++        // Safe mode: no hooks at all, just a thread that leaves the status for apps
++        eventFlagUid = ksceKernelCreateEventFlag("vitacontrol_eventflag", 0, 0, nullptr);
++        threadUid = ksceKernelCreateThread("vitacontrol_safe", safeThread, 0x3C, 0x1000, 0, 0x10000, 0);
++        if (threadUid > 0)
++            ksceKernelStartThread(threadUid, 0, nullptr);
++        return SCE_KERNEL_START_SUCCESS;
++    }
++
+     tai_module_info_t modInfo;
+     modInfo.size = sizeof(tai_module_info_t);
+ 
+     if (taiGetModuleInfoForKernel(KERNEL_PID, "SceBt", &modInfo) < 0)
++    {
++        Guard::abort(guardIo, "SceBt not found");
+         return SCE_KERNEL_START_FAILED;
++    }
+ 
+     // Hook bluetooth functions
+     BIND_FUNC_OFFSET_HOOK(sceBt0x22999C8, KERNEL_PID, modInfo.modid, 0, 0x22999C8 - 0x2280000, 1);
+@@ -362,7 +445,10 @@ int moduleStart(SceSize args, void *argp)
+     BIND_FUNC_EXPORT_HOOK(sceCtrlGetBatteryInfo,         KERNEL_PID, "SceCtrl", TAI_ANY_LIBRARY, 0x8F9B1CE5);
+ 
+     if (taiGetModuleInfoForKernel(KERNEL_PID, "SceCtrl", &modInfo) < 0)
++    {
++        Guard::abort(guardIo, "SceCtrl not found");
+         return SCE_KERNEL_START_FAILED;
++    }
+ 
+     // Hook control data functions
+     BIND_FUNC_EXPORT_HOOK(ksceCtrlPeekBufferPositive, KERNEL_PID, "SceCtrl", TAI_ANY_LIBRARY, 0xEA1D3A34);
+@@ -391,6 +477,9 @@ int moduleStart(SceSize args, void *argp)
+ 
+     Mempool::init();
+ 
++    // The hooks are in; the callback thread confirms the start after a while
++    Guard::publish(guardIo, Guard::stateOf(Guard::RUN), Guard::lineOf(Guard::RUN), false);
++
+     // Prepare the event flag and callback thread
+     eventFlagUid = ksceKernelCreateEventFlag("vitacontrol_eventflag", 0, 0, nullptr);
+     threadUid = ksceKernelCreateThread("vitacontrol_thread", callbackThread, 0x3C, 0x1000, 0, 0x10000, 0);

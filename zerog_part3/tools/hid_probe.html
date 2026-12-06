@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Controller probe</title>
+<style>
+ body{font:15px/1.45 system-ui,sans-serif;background:#17181c;color:#c9cbd1;margin:0;padding:20px;max-width:900px}
+ h1{font-size:20px;margin:0 0 6px} button{background:#22242a;color:#c9cbd1;border:1px solid #3a3d46;border-radius:6px;padding:8px 14px;font:inherit;cursor:pointer}
+ button:hover{border-color:#e07b2e} button:disabled{opacity:.4;cursor:default} .row{margin:12px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+ pre{background:#0e0f12;border:1px solid #2a2c33;border-radius:6px;padding:10px;overflow:auto;max-height:260px;margin:8px 0;font-size:13px}
+ .k{color:#e07b2e} .dim{color:#7c808a} #err{color:#d0707f;min-height:1.3em} b.chg{color:#e07b2e}
+</style></head><body>
+<h1>Controller probe</h1>
+<p class="dim">Runs only in this page, in your browser. It reads the controller's identity and button data so a Vita plugin can be taught the layout. Nothing is uploaded. Needs Chrome or Edge, with the controller already paired to this computer in the mode you want to test (for the Pro 3: the switch set to D).</p>
+<div class="row"><button id="connect">1. Connect controller</button><button id="fake">Try with fake reports</button></div>
+<div id="err" role="status"></div>
+<h3>Identity</h3><pre id="ident">not connected</pre>
+<h3>Live report</h3><pre id="live">waiting...</pre>
+<h3>2. Record each control</h3>
+<p class="dim">Leave everything untouched and press "Neutral". Then for each control below: hold it (or push the stick fully), and press the Record button (or Enter) while holding.</p>
+<div class="row"><button id="neutral" disabled>Neutral</button><span id="prompt" class="k"></span><button id="rec" disabled>Record</button><button id="skip" disabled>Skip</button></div>
+<h3>3. Result</h3><pre id="out">nothing yet</pre>
+<div class="row"><button id="copy" disabled>Copy result</button></div>
+<script>
+(function(){
+'use strict';
+var $=function(i){return document.getElementById(i)}, hex=function(b){return b.toString(16).padStart(2,'0')};
+var CONTROLS=['A (right face, east)','B (bottom face, south)','X (top face, north)','Y (left face, west)','L1 / left bumper','R1 / right bumper','L2 / left trigger (full)','R2 / right trigger (full)','Select / minus','Start / plus','Home / guide','Left stick click','Right stick click','D-pad up','D-pad right','D-pad down','D-pad left','Left stick left','Left stick right','Left stick up','Left stick down','Right stick left','Right stick right','Right stick up','Right stick down','PL (left back paddle)','PR (right back paddle)','Home / guide (hold 2 seconds)','Star / screenshot button (skip if none)','Any other button not listed (skip if none)'];
+var dev=null, last=null, neutral=null, step=-1, results={}, fakeTimer=null;
+function err(m){$('err').textContent=m||''}
+function show(rep){last=rep;var s='report id '+rep.id+'  ('+rep.bytes.length+' data bytes)\n';
+  s+=rep.bytes.map(function(b,i){var c=neutral&&neutral.id===rep.id&&neutral.bytes[i]!==b;return c?'<b class="chg">'+hex(b)+'</b>':hex(b)}).join(' ');$('live').innerHTML=s;}
+var seenIds={};function onReport(id,bytes){seenIds[id]=(seenIds[id]||0)+1;if(neutral&&id!==neutral.id){window.__otherReports=window.__otherReports||[];if(window.__otherReports.length<200)window.__otherReports.push({id:id,bytes:bytes.slice()})}show({id:id,bytes:bytes});}
+function describe(d){
+  var s='name:      '+(d.productName||'?')+'\nvendor id: 0x'+d.vendorId.toString(16).padStart(4,'0')+'\nproduct id: 0x'+d.productId.toString(16).padStart(4,'0')+'\n';
+  (d.collections||[]).forEach(function(c,i){s+='\ncollection '+i+': usage page 0x'+c.usagePage.toString(16)+', usage 0x'+c.usage.toString(16)+'\n';
+    (c.inputReports||[]).forEach(function(r){var bits=0,items=(r.items||[]);items.forEach(function(it){bits+=(it.reportSize||0)*(it.reportCount||0)});s+='  input report id '+r.reportId+': '+items.length+' items, '+bits+' bits ('+Math.ceil(bits/8)+' bytes)\n'})});
+  $('ident').textContent=s;}
+$('connect').onclick=async function(){
+  err(''); if(!navigator.hid){err('This browser has no WebHID. Use Chrome or Edge on a computer.');return}
+  try{var list=await navigator.hid.requestDevice({filters:[{usagePage:1,usage:5},{usagePage:1,usage:4}]}); if(!list.length){err('No device chosen.');return}
+    dev=list[0]; if(!dev.opened) await dev.open(); describe(dev); dev.oninputreport=function(e){onReport(e.reportId,Array.prototype.slice.call(new Uint8Array(e.data.buffer)))};
+    $('neutral').disabled=false;
+  }catch(e){err('Could not open it: '+(e&&e.message||e)+'. If the controller is shared with another program, close that program and try again.')}
+};
+$('fake').onclick=function(){
+  if(fakeTimer)clearInterval(fakeTimer); dev={fake:true}; $('ident').textContent='name:      FAKE controller (test only)\nvendor id: 0xffff\nproduct id: 0x0001\n'; $('neutral').disabled=false;
+  var frame=0; fakeTimer=setInterval(function(){frame++;var b=[8,128,128,128,128,0,0]; var held=window.__fakeHold; if(held===1)b[5]|=1; if(held===2)b[0]=2; if(held===3){b[1]=0} onReport(1,b)},50);
+};
+function prompt(){ if(step>=CONTROLS.length){finish();return} $('prompt').textContent=(step+1)+'/'+CONTROLS.length+': hold '+CONTROLS[step]; }
+$('neutral').onclick=function(){ if(!last){err('No report yet. Move a stick a little so the controller starts sending.');return} neutral={id:last.id,bytes:last.bytes.slice()}; results={}; step=0; $('rec').disabled=false;$('skip').disabled=false; prompt(); err('Neutral saved.'); };
+function record(skip){ if(step<0||step>=CONTROLS.length)return; if(!skip){ if(!last||!neutral){return} results[CONTROLS[step]]={id:last.id,bytes:last.bytes.slice()}; } step++; prompt(); }
+$('rec').onclick=function(){record(false)}; $('skip').onclick=function(){record(true)};
+document.addEventListener('keydown',function(e){ if(e.key==='Enter'&&step>=0&&step<CONTROLS.length){e.preventDefault();record(false)} });
+function finish(){
+  $('prompt').textContent='done'; $('rec').disabled=true;$('skip').disabled=true; var out={vendorId:dev&&dev.vendorId,productId:dev&&dev.productId,name:dev&&dev.productName,neutral:neutral,reportIdCounts:seenIds,otherReports:(window.__otherReports||[]),controls:{}}, txt='';
+  txt+='neutral (report '+neutral.id+'): '+neutral.bytes.map(hex).join(' ')+'\n\n';
+  Object.keys(results).forEach(function(k){ var r=results[k], ch=[]; if(r.id!==neutral.id){ch.push('different report id '+r.id)}
+    else r.bytes.forEach(function(b,i){var n=neutral.bytes[i]; if(b!==n){ch.push('byte '+i+': 0x'+hex(n)+' -> 0x'+hex(b)+' (bits '+(n^b).toString(2).padStart(8,'0')+')')}});
+    out.controls[k]={reportId:r.id,bytes:r.bytes,changes:ch}; txt+=k+'\n   '+(ch.length?ch.join('\n   '):'no change seen')+'\n'; });
+  $('out').textContent=txt; $('out').dataset.json=JSON.stringify(out,null,1); $('copy').disabled=false;
+}
+$('copy').onclick=function(){ var t=$('out').textContent+'\n\nJSON:\n'+$('out').dataset.json; navigator.clipboard.writeText(t).then(function(){err('Copied. Paste it into the chat.')},function(){err('Copy was blocked: select the text in the box and copy it by hand.')}); };
+})();
+</script></body></html>

@@ -1,0 +1,177 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 81b99d7..56fe022 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -22,6 +22,7 @@ add_executable(${PROJECT_NAME}
+   src/controllers/xbox_one_controller.cpp
+   src/controllers/xbox_one_controller_2016.cpp
+   src/controllers/switch_pro_controller.cpp
++  src/controllers/eightbitdo_pro3_controller.cpp
+ )
+ 
+ target_link_libraries(${PROJECT_NAME}
+diff --git a/README.md b/README.md
+index 7a8c101..e774d56 100644
+--- a/README.md
++++ b/README.md
+@@ -23,6 +23,7 @@ app! If you have issues with a controller when it's first paired, it might work
+ * Sony DualSense Edge Controller
+ * Microsoft Xbox One Controller
+ * Nintendo Switch Pro Controller
++* 8BitDo Pro 3 (D-input mode)
+ 
+ ### Contributing
+ Pull requests are welcome for this project. I can add support for controllers that I have access to and am interested
+diff --git a/src/controller.cpp b/src/controller.cpp
+index fdec4aa..b5fcbe1 100644
+--- a/src/controller.cpp
++++ b/src/controller.cpp
+@@ -9,6 +9,7 @@
+ #include "controllers/xbox_one_controller.h"
+ #include "controllers/xbox_one_controller_2016.h"
+ #include "controllers/switch_pro_controller.h"
++#include "controllers/eightbitdo_pro3_controller.h"
+ 
+ inline void* operator new(std::size_t, void* __p) throw() { return __p; }
+ 
+@@ -35,6 +36,7 @@ Controller *Controller::makeController(uint32_t mac0, uint32_t mac1, int port)
+         DECL_CONTROLLER(0x045E, 0x0B05, XboxOneController);
+         DECL_CONTROLLER(0x045E, 0x0B0A, XboxOneController);
+         DECL_CONTROLLER(0x057E, 0x2009, SwitchProController);
++        DECL_CONTROLLER(0x2DC8, 0x6009, EightBitDoPro3Controller);
+     }
+ 
+     return nullptr;
+diff --git a/src/controllers/eightbitdo_pro3_controller.cpp b/src/controllers/eightbitdo_pro3_controller.cpp
+new file mode 100644
+index 0000000..d2b33d6
+--- /dev/null
++++ b/src/controllers/eightbitdo_pro3_controller.cpp
+@@ -0,0 +1,86 @@
++#include <psp2kern/ctrl.h>
++
++#include "eightbitdo_pro3_controller.h"
++
++// Bits in the button bytes (from the recording)
++enum
++{
++    PRO3_A  = 0x01, PRO3_B  = 0x02, PRO3_PR = 0x04, PRO3_X  = 0x08,
++    PRO3_Y  = 0x10, PRO3_PL = 0x20, PRO3_L1 = 0x40, PRO3_R1 = 0x80
++};
++
++enum
++{
++    PRO3_L2     = 0x01, PRO3_R2 = 0x02, PRO3_SELECT = 0x04, PRO3_START = 0x08,
++    PRO3_STAR   = 0x10, PRO3_L3 = 0x20, PRO3_R3     = 0x40
++};
++
++enum
++{
++    PRO3_EXTRA = 0x01 // a button that was recorded but not named; mapped to the PS button for now
++};
++
++// The digital trigger bits were only seen at a full pull, so a half pull of the analog value counts too
++#define PRO3_TRIGGER_THRESHOLD 0x80
++
++EightBitDoPro3Controller::EightBitDoPro3Controller(uint32_t mac0, uint32_t mac1, int port): Controller(mac0, mac1, port)
++{
++    // Send an empty write request just to receive a response, which starts the read loop (same as the Xbox One class)
++    static uint8_t report[4] = {};
++    requestReport(HID_REQUEST_WRITE, report, sizeof(report));
++}
++
++void EightBitDoPro3Controller::processReport(uint8_t *buffer, size_t length)
++{
++    // Only process the report if it's of the right type and long enough to hold the fields used
++    if (length < sizeof(EightBitDoPro3Report0x04) || buffer[0] != 0x04)
++        return;
++
++    // Interpret the data as an input report
++    EightBitDoPro3Report0x04 *report = (EightBitDoPro3Report0x04*)buffer;
++
++    // Clear the old control data
++    controlData.buttons = 0;
++
++    // Map the face buttons by position (A is the right button, like the Circle button)
++    if (report->buttons0 & PRO3_A) controlData.buttons |= SCE_CTRL_CIRCLE;
++    if (report->buttons0 & PRO3_B) controlData.buttons |= SCE_CTRL_CROSS;
++    if (report->buttons0 & PRO3_X) controlData.buttons |= SCE_CTRL_TRIANGLE;
++    if (report->buttons0 & PRO3_Y) controlData.buttons |= SCE_CTRL_SQUARE;
++
++    // Map the D-pad (values above 7 mean released)
++    int dpad = report->dpad & 0x0F;
++    if (dpad == DPAD_NW || dpad == DPAD_N || dpad == DPAD_NE)
++        controlData.buttons |= SCE_CTRL_UP;
++    if (dpad == DPAD_NE || dpad == DPAD_E || dpad == DPAD_SE)
++        controlData.buttons |= SCE_CTRL_RIGHT;
++    if (dpad == DPAD_SE || dpad == DPAD_S || dpad == DPAD_SW)
++        controlData.buttons |= SCE_CTRL_DOWN;
++    if (dpad == DPAD_SW || dpad == DPAD_W || dpad == DPAD_NW)
++        controlData.buttons |= SCE_CTRL_LEFT;
++
++    // Map the triggers
++    if (report->buttons0 & PRO3_L1) controlData.buttons |= SCE_CTRL_L1;
++    if (report->buttons0 & PRO3_R1) controlData.buttons |= SCE_CTRL_R1;
++    if ((report->buttons1 & PRO3_L2) || report->triggerL >= PRO3_TRIGGER_THRESHOLD) controlData.buttons |= SCE_CTRL_LTRIGGER;
++    if ((report->buttons1 & PRO3_R2) || report->triggerR >= PRO3_TRIGGER_THRESHOLD) controlData.buttons |= SCE_CTRL_RTRIGGER;
++    if (report->buttons1 & PRO3_L3) controlData.buttons |= SCE_CTRL_L3;
++    if (report->buttons1 & PRO3_R3) controlData.buttons |= SCE_CTRL_R3;
++
++    // Map the menu buttons
++    if (report->buttons1 & PRO3_START)  controlData.buttons |= SCE_CTRL_START;
++    if (report->buttons1 & PRO3_SELECT) controlData.buttons |= SCE_CTRL_SELECT;
++    if (report->buttons2 & PRO3_EXTRA)  controlData.buttons |= SCE_CTRL_PSBUTTON;
++
++    // Map the extra buttons (the home button itself was not seen in the report)
++    if (report->buttons1 & PRO3_STAR) controlData.buttons |= SCE_CTRL_EXT1;
++    if (report->buttons0 & (PRO3_PL | PRO3_PR)) controlData.buttons |= SCE_CTRL_EXT2;
++
++    // Map the sticks (up is 0, same as the Vita)
++    controlData.leftX  = report->leftX;
++    controlData.leftY  = report->leftY;
++    controlData.rightX = report->rightX;
++    controlData.rightY = report->rightY;
++
++    // TODO: motion controls and battery level (layout not confirmed)
++}
+diff --git a/src/controllers/eightbitdo_pro3_controller.h b/src/controllers/eightbitdo_pro3_controller.h
+new file mode 100644
+index 0000000..65a67f0
+--- /dev/null
++++ b/src/controllers/eightbitdo_pro3_controller.h
+@@ -0,0 +1,35 @@
++#ifndef EIGHTBITDO_PRO3_CONTROLLER_H
++#define EIGHTBITDO_PRO3_CONTROLLER_H
++
++#include "../controller.h"
++
++// 8BitDo Pro 3 with the mode switch on D (D-input), over Bluetooth.
++// USB ids 0x2DC8:0x6009. The layout below comes from a WebHID recording of one
++// controller (report id 0x04, 31 data bytes). Offsets include the report id at
++// [0], like the other controllers here. Bytes after [9] (motion sensor and a
++// counter, from the recording) are not used.
++struct EightBitDoPro3Report0x04
++{
++    uint8_t reportId; // [0] 0x04
++    uint8_t dpad;     // [1] low nibble: 0..7 = N, NE, E, SE, S, SW, W, NW; 0x0F = released
++    uint8_t leftX;    // [2] 0..255, centre about 128
++    uint8_t leftY;    // [3] 0 = up
++    uint8_t rightX;   // [4]
++    uint8_t rightY;   // [5] 0 = up
++    uint8_t triggerR; // [6] analog R2, 0..255
++    uint8_t triggerL; // [7] analog L2, 0..255
++    uint8_t buttons0; // [8] 0x01 A, 0x02 B, 0x04 PR, 0x08 X, 0x10 Y, 0x20 PL, 0x40 L1, 0x80 R1
++    uint8_t buttons1; // [9] 0x01 L2, 0x02 R2, 0x04 select, 0x08 start, 0x10 star, 0x20 L3, 0x40 R3
++    uint8_t buttons2; // [10] 0x01 extra button (not identified), other bits not seen
++}
++__attribute__((packed));
++
++class EightBitDoPro3Controller: public Controller
++{
++    public:
++        EightBitDoPro3Controller(uint32_t mac0, uint32_t mac1, int port);
++
++        void processReport(uint8_t *buffer, size_t length);
++};
++
++#endif // EIGHTBITDO_PRO3_CONTROLLER_H
